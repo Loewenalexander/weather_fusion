@@ -1,0 +1,19 @@
+{
+  "domain": "weather_fusion",
+  "name": "Weather Fusion",
+  "after_dependencies": [
+    "http",
+    "frontend"
+  ],
+  "codeowners": [
+    "@Loewenalexander"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Loewenalexander/weather_fusion",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Loewenalexander/weather_fusion/issues",
+  "requirements": [],
+  "version": "0.3.0"
+}

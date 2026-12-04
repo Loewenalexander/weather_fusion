@@ -1,0 +1,266 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Weather Fusion",
+        "description": "Choose location and forecast providers. Several independent providers are merged into one forecast. Your own station comes next.",
+        "data": {
+          "name": "Name",
+          "location": "Location",
+          "elevation": "Station elevation above sea level",
+          "providers": "Forecast providers",
+          "weather_entities": "Existing weather entities as extra providers (optional)",
+          "contact": "Contact (email or URL) – MET Norway only"
+        },
+        "data_description": {
+          "elevation": "Used to reduce station pressure to sea level and for the temperature altitude correction.",
+          "contact": "MET Norway requires contact details in the User-Agent."
+        }
+      },
+      "station": {
+        "title": "Your own weather station",
+        "description": "Devices found: {found}. Any station that exists as sensors in Home Assistant works (Zigbee, Wi-Fi/Ecowitt, Matter, MQTT …).",
+        "data": {
+          "device": "Device"
+        }
+      },
+      "station_map": {
+        "title": "Assign sensors",
+        "description": "Suggestions are pre-filled. Leave missing values empty.",
+        "data": {
+          "temperature": "Outdoor temperature",
+          "humidity": "Humidity",
+          "pressure": "Air pressure",
+          "wind_speed": "Wind speed",
+          "wind_gust": "Wind gust",
+          "wind_bearing": "Wind direction",
+          "rain_rate": "Rain rate (mm/h)",
+          "rain_total": "Rain counter (cumulative, mm)",
+          "rain_24h": "Rain last 24 h (mm, optional)",
+          "radiation": "Solar radiation (W/m²)",
+          "illuminance": "Illuminance (lx)",
+          "pressure_mode": "Pressure reference"
+        }
+      }
+    },
+    "error": {
+      "no_provider": "Please choose at least one provider.",
+      "contact_required": "MET Norway requires contact details."
+    },
+    "abort": {
+      "already_configured": "This location is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "menu_options": {
+          "providers": "Providers & weighting",
+          "station": "Weather station (sensors)",
+          "tuning": "Correction tuning",
+          "plausibility": "Plausibility limits",
+          "general": "Location & elevation",
+          "display": "Forecast & update rate",
+          "maintenance": "Reset"
+        }
+      },
+      "providers": {
+        "title": "Providers & weighting",
+        "data": {
+          "providers": "Forecast providers",
+          "weather_entities": "Weather entities as extra providers",
+          "contact": "Contact (MET Norway only)",
+          "provider_interval": "Fetch interval (minutes)",
+          "weighting": "Provider weighting"
+        },
+        "data_description": {
+          "weighting": "Automatic: providers with lower error versus your station count more."
+        }
+      },
+      "station": {
+        "title": "Weather station (sensors)",
+        "data": {
+          "temperature": "Outdoor temperature",
+          "humidity": "Humidity",
+          "pressure": "Air pressure",
+          "wind_speed": "Wind speed",
+          "wind_gust": "Wind gust",
+          "wind_bearing": "Wind direction",
+          "rain_rate": "Rain rate (mm/h)",
+          "rain_total": "Rain counter (cumulative, mm)",
+          "rain_24h": "Rain last 24 h (mm, optional)",
+          "radiation": "Solar radiation (W/m²)",
+          "illuminance": "Illuminance (lx)",
+          "pressure_mode": "Pressure reference"
+        }
+      },
+      "tuning": {
+        "title": "Correction tuning",
+        "description": "Decay time: how long the current difference between station and forecast carries into the future.",
+        "data": {
+          "rain_correction": "Rain correction (nowcast and 24 h match)",
+          "tau_temperature_h": "Decay time temperature (h)",
+          "tau_humidity_h": "Decay time humidity (h)",
+          "tau_wind_h": "Decay time wind (h)",
+          "tau_pressure_h": "Decay time pressure (h)"
+        }
+      },
+      "plausibility": {
+        "title": "Plausibility limits",
+        "description": "If a station value deviates more than this from the provider average it is rejected and the forecast is shown instead.",
+        "data": {
+          "dev_temperature": "Max. deviation temperature (K)",
+          "dev_humidity": "Max. deviation humidity (%)",
+          "dev_pressure": "Max. deviation pressure (hPa)",
+          "max_age_temperature_min": "Temperature/humidity/pressure stale after (min)",
+          "max_age_wind_min": "Wind stale after (min)"
+        }
+      },
+      "general": {
+        "title": "Location & elevation",
+        "description": "Location of the station for the provider forecasts. Elevation is needed for pressure matching.",
+        "data": {
+          "location": "Location",
+          "elevation": "Station elevation (m)"
+        }
+      },
+      "display": {
+        "title": "Forecast & update rate",
+        "data": {
+          "forecast_hours": "Length of the hourly forecast (hours)",
+          "update_minutes": "Recalculate every (minutes)"
+        },
+        "data_description": {
+          "update_minutes": "It also recalculates immediately when a station value changes."
+        }
+      },
+      "maintenance": {
+        "title": "Reset",
+        "description": "Choose what to reset and confirm with the switch.",
+        "data": {
+          "action": "Action",
+          "confirm": "Yes, really do it"
+        }
+      }
+    },
+    "error": {
+      "no_provider": "Please choose at least one provider.",
+      "contact_required": "MET Norway requires contact details."
+    },
+    "abort": {
+      "learning_reset": "Learned state was reset and recalculated.",
+      "not_confirmed": "Nothing changed, confirmation was missing."
+    }
+  },
+  "selector": {
+    "providers": {
+      "options": {
+        "open_meteo_icon": "Open-Meteo · DWD ICON model",
+        "open_meteo_ecmwf": "Open-Meteo · ECMWF IFS (European model)",
+        "open_meteo": "Open-Meteo · Best match (automatic model choice)",
+        "bright_sky": "Bright Sky · DWD MOSMIX (Germany/Europe)",
+        "met_no": "MET Norway / yr.no (contact required)"
+      }
+    },
+    "pressure_mode": {
+      "options": {
+        "auto": "Detect automatically",
+        "absolute": "Absolute (station altitude)",
+        "msl": "Reduced to sea level"
+      }
+    },
+    "weighting": {
+      "options": {
+        "auto": "Automatic (by accuracy)",
+        "equal": "All equal",
+        "best": "Best provider only"
+      }
+    },
+    "forecast_type": {
+      "options": {
+        "hourly": "Hourly",
+        "daily": "Daily"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "reset_learning": "Reset learned deviations",
+        "reset_tuning": "Reset fine-tuning and plausibility limits to defaults"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "quality": {
+        "name": "Data quality",
+        "state": {
+          "full": "Full (station + providers)",
+          "degraded": "Degraded",
+          "providers_only": "Providers only (station missing)",
+          "station_only": "Station only (providers missing)",
+          "unavailable": "No data"
+        }
+      },
+      "best_provider": {
+        "name": "Best provider"
+      },
+      "providers_active": {
+        "name": "Active providers"
+      },
+      "delta_temperature": {
+        "name": "Temperature offset (station − providers)"
+      },
+      "delta_humidity": {
+        "name": "Humidity offset"
+      },
+      "delta_pressure": {
+        "name": "Pressure offset"
+      },
+      "delta_wind": {
+        "name": "Wind offset"
+      },
+      "rain_ratio": {
+        "name": "Rain factor (station/model)"
+      },
+      "precipitation_24h": {
+        "name": "Precipitation next 24 h"
+      },
+      "irradiance_now": {
+        "name": "Solar irradiance now"
+      },
+      "irradiance_next_hour": {
+        "name": "Solar irradiance next hour"
+      },
+      "irradiation_today_remaining": {
+        "name": "Irradiation today (remaining)"
+      },
+      "irradiation_today": {
+        "name": "Irradiation today"
+      },
+      "irradiation_tomorrow": {
+        "name": "Irradiation tomorrow"
+      }
+    }
+  },
+  "services": {
+    "get_forecast": {
+      "name": "Get forecast (e.g. for PV)",
+      "description": "Returns the fused forecast including global irradiance in W/m² as response.",
+      "fields": {
+        "config_entry": {
+          "name": "Instance",
+          "description": "Empty = first instance"
+        },
+        "type": {
+          "name": "Type",
+          "description": "Hourly or daily"
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "How many hours (daily: /24 days)"
+        }
+      }
+    }
+  }
+}

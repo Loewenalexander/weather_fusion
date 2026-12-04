@@ -1,0 +1,24 @@
+get_forecast:
+  fields:
+    config_entry:
+      required: false
+      selector:
+        config_entry:
+          integration: weather_fusion
+    type:
+      required: false
+      default: hourly
+      selector:
+        select:
+          options:
+            - hourly
+            - daily
+          translation_key: forecast_type
+    hours:
+      required: false
+      default: 48
+      selector:
+        number:
+          min: 1
+          max: 168
+          mode: box

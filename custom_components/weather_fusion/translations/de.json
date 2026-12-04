@@ -1,0 +1,266 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Weather Fusion einrichten",
+        "description": "Ort und Vorhersage-Anbieter wählen. Mehrere unabhängige Anbieter werden zu einer Prognose zusammengeführt. Die eigene Station folgt im nächsten Schritt.",
+        "data": {
+          "name": "Name",
+          "location": "Standort",
+          "elevation": "Höhe der Station über Meer",
+          "providers": "Vorhersage-Anbieter",
+          "weather_entities": "Vorhandene Wetter-Entitäten als zusätzliche Anbieter (optional)",
+          "contact": "Kontakt (E-Mail oder URL) – nur für MET Norway"
+        },
+        "data_description": {
+          "elevation": "Wird zur Umrechnung des Luftdrucks auf Meereshöhe und für die Temperatur-Höhenkorrektur genutzt.",
+          "contact": "MET Norway verlangt eine Kontaktangabe im User-Agent."
+        }
+      },
+      "station": {
+        "title": "Eigene Wetterstation",
+        "description": "Erkannte Geräte: {found}. Es funktioniert jede Station, die in Home Assistant als Sensor vorliegt (Zigbee, WLAN/Ecowitt, Matter, MQTT …).",
+        "data": {
+          "device": "Gerät"
+        }
+      },
+      "station_map": {
+        "title": "Sensoren zuordnen",
+        "description": "Vorschläge sind vorausgefüllt. Nicht vorhandene Werte einfach leer lassen.",
+        "data": {
+          "temperature": "Außentemperatur",
+          "humidity": "Luftfeuchte",
+          "pressure": "Luftdruck",
+          "wind_speed": "Windgeschwindigkeit",
+          "wind_gust": "Windböen",
+          "wind_bearing": "Windrichtung",
+          "rain_rate": "Regenrate (mm/h)",
+          "rain_total": "Regenzähler (kumuliert, mm)",
+          "rain_24h": "Regen letzte 24 h (mm, optional)",
+          "radiation": "Solarstrahlung (W/m²)",
+          "illuminance": "Beleuchtungsstärke (lx)",
+          "pressure_mode": "Bezug des Luftdrucks"
+        }
+      }
+    },
+    "error": {
+      "no_provider": "Bitte mindestens einen Anbieter wählen.",
+      "contact_required": "MET Norway verlangt eine Kontaktangabe."
+    },
+    "abort": {
+      "already_configured": "Für diesen Standort ist bereits eine Instanz eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Einstellungen",
+        "menu_options": {
+          "providers": "Anbieter & Gewichtung",
+          "station": "Wetterstation (Sensoren)",
+          "tuning": "Korrektur-Feinabstimmung",
+          "plausibility": "Plausibilitätsgrenzen",
+          "general": "Standort & Höhe",
+          "display": "Vorhersage & Rechentakt",
+          "maintenance": "Zurücksetzen"
+        }
+      },
+      "providers": {
+        "title": "Anbieter & Gewichtung",
+        "data": {
+          "providers": "Vorhersage-Anbieter",
+          "weather_entities": "Wetter-Entitäten als zusätzliche Anbieter",
+          "contact": "Kontakt (nur MET Norway)",
+          "provider_interval": "Abruf-Intervall (Minuten)",
+          "weighting": "Gewichtung der Anbieter"
+        },
+        "data_description": {
+          "weighting": "Automatisch: Anbieter mit geringerem Fehler gegenüber deiner Station zählen mehr."
+        }
+      },
+      "station": {
+        "title": "Wetterstation (Sensoren)",
+        "data": {
+          "temperature": "Außentemperatur",
+          "humidity": "Luftfeuchte",
+          "pressure": "Luftdruck",
+          "wind_speed": "Windgeschwindigkeit",
+          "wind_gust": "Windböen",
+          "wind_bearing": "Windrichtung",
+          "rain_rate": "Regenrate (mm/h)",
+          "rain_total": "Regenzähler (kumuliert, mm)",
+          "rain_24h": "Regen letzte 24 h (mm, optional)",
+          "radiation": "Solarstrahlung (W/m²)",
+          "illuminance": "Beleuchtungsstärke (lx)",
+          "pressure_mode": "Bezug des Luftdrucks"
+        }
+      },
+      "tuning": {
+        "title": "Korrektur-Feinabstimmung",
+        "description": "Abklingzeit: wie lange der aktuelle Unterschied zwischen Station und Prognose in die Zukunft wirkt.",
+        "data": {
+          "rain_correction": "Regen-Korrektur (Nowcast und 24-h-Abgleich)",
+          "tau_temperature_h": "Abklingzeit Temperatur (h)",
+          "tau_humidity_h": "Abklingzeit Luftfeuchte (h)",
+          "tau_wind_h": "Abklingzeit Wind (h)",
+          "tau_pressure_h": "Abklingzeit Luftdruck (h)"
+        }
+      },
+      "plausibility": {
+        "title": "Plausibilitätsgrenzen",
+        "description": "Weicht ein Stationswert stärker vom Anbieter-Mittel ab, wird er als unplausibel verworfen und die Prognose gezeigt.",
+        "data": {
+          "dev_temperature": "Max. Abweichung Temperatur (K)",
+          "dev_humidity": "Max. Abweichung Luftfeuchte (%)",
+          "dev_pressure": "Max. Abweichung Luftdruck (hPa)",
+          "max_age_temperature_min": "Temperatur/Feuchte/Druck gelten als veraltet nach (min)",
+          "max_age_wind_min": "Wind gilt als veraltet nach (min)"
+        }
+      },
+      "general": {
+        "title": "Standort & Höhe",
+        "description": "Ort der Station für die Prognose der Anbieter. Die Höhe braucht der Luftdruck-Abgleich.",
+        "data": {
+          "location": "Standort",
+          "elevation": "Höhe der Station (m)"
+        }
+      },
+      "display": {
+        "title": "Vorhersage & Rechentakt",
+        "data": {
+          "forecast_hours": "Länge der stündlichen Vorhersage (Stunden)",
+          "update_minutes": "Neu berechnen alle (Minuten)"
+        },
+        "data_description": {
+          "update_minutes": "Zusätzlich wird sofort neu gerechnet, wenn sich ein Stationswert ändert."
+        }
+      },
+      "maintenance": {
+        "title": "Zurücksetzen",
+        "description": "Wähle, was zurückgesetzt wird, und bestätige mit dem Schalter.",
+        "data": {
+          "action": "Aktion",
+          "confirm": "Ja, wirklich ausführen"
+        }
+      }
+    },
+    "error": {
+      "no_provider": "Bitte mindestens einen Anbieter wählen.",
+      "contact_required": "MET Norway verlangt eine Kontaktangabe."
+    },
+    "abort": {
+      "learning_reset": "Der gelernte Zustand wurde zurückgesetzt und neu berechnet.",
+      "not_confirmed": "Nichts geändert, die Bestätigung fehlte."
+    }
+  },
+  "selector": {
+    "providers": {
+      "options": {
+        "open_meteo_icon": "Open-Meteo · DWD ICON (Modell des Deutschen Wetterdienstes)",
+        "open_meteo_ecmwf": "Open-Meteo · ECMWF IFS (europäisches Modell)",
+        "open_meteo": "Open-Meteo · Best Match (automatische Modellwahl)",
+        "bright_sky": "Bright Sky · DWD MOSMIX (Deutschland/Europa)",
+        "met_no": "MET Norway / yr.no (Kontakt-Angabe nötig)"
+      }
+    },
+    "pressure_mode": {
+      "options": {
+        "auto": "Automatisch erkennen",
+        "absolute": "Absolut (Stationshöhe)",
+        "msl": "Auf Meereshöhe umgerechnet"
+      }
+    },
+    "weighting": {
+      "options": {
+        "auto": "Automatisch (nach Genauigkeit)",
+        "equal": "Alle gleich",
+        "best": "Nur der beste Anbieter"
+      }
+    },
+    "forecast_type": {
+      "options": {
+        "hourly": "Stündlich",
+        "daily": "Täglich"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "reset_learning": "Gelernte Abweichungen zurücksetzen",
+        "reset_tuning": "Feinabstimmung und Plausibilitätsgrenzen auf Standard"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "quality": {
+        "name": "Datenqualität",
+        "state": {
+          "full": "Voll (Station + Anbieter)",
+          "degraded": "Eingeschränkt",
+          "providers_only": "Nur Anbieter (Station fehlt)",
+          "station_only": "Nur Station (Anbieter fehlen)",
+          "unavailable": "Keine Daten"
+        }
+      },
+      "best_provider": {
+        "name": "Bester Anbieter"
+      },
+      "providers_active": {
+        "name": "Aktive Anbieter"
+      },
+      "delta_temperature": {
+        "name": "Abweichung Temperatur (Station − Anbieter)"
+      },
+      "delta_humidity": {
+        "name": "Abweichung Luftfeuchte"
+      },
+      "delta_pressure": {
+        "name": "Abweichung Luftdruck"
+      },
+      "delta_wind": {
+        "name": "Abweichung Wind"
+      },
+      "rain_ratio": {
+        "name": "Regen-Faktor (Station/Modell)"
+      },
+      "precipitation_24h": {
+        "name": "Niederschlag nächste 24 h"
+      },
+      "irradiance_now": {
+        "name": "Globalstrahlung jetzt"
+      },
+      "irradiance_next_hour": {
+        "name": "Globalstrahlung nächste Stunde"
+      },
+      "irradiation_today_remaining": {
+        "name": "Einstrahlung heute (Rest)"
+      },
+      "irradiation_today": {
+        "name": "Einstrahlung heute"
+      },
+      "irradiation_tomorrow": {
+        "name": "Einstrahlung morgen"
+      }
+    }
+  },
+  "services": {
+    "get_forecast": {
+      "name": "Prognose abrufen (z. B. für PV)",
+      "description": "Liefert die fusionierte Prognose inklusive Globalstrahlung in W/m² als Antwort.",
+      "fields": {
+        "config_entry": {
+          "name": "Instanz",
+          "description": "Leer = erste Instanz"
+        },
+        "type": {
+          "name": "Art",
+          "description": "Stündlich oder täglich"
+        },
+        "hours": {
+          "name": "Stunden",
+          "description": "Wie viele Stunden (täglich: /24 Tage)"
+        }
+      }
+    }
+  }
+}
