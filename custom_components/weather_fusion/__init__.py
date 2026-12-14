@@ -15,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
+from .card_defaults import async_register_commands
 from .const import CARD_URL, DOMAIN, SERVICE_GET_FORECAST, VERSION
 from .coordinator import WeatherFusionCoordinator
 
@@ -40,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     card = Path(__file__).parent / "www" / "weather-fusion-card.js"
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(card), False)])
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    async_register_commands(hass)
 
     async def handle_get_forecast(call: ServiceCall) -> ServiceResponse:
         entries = hass.config_entries.async_loaded_entries(DOMAIN)

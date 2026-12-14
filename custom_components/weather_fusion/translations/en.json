@@ -2,30 +2,51 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up Weather Fusion",
-        "description": "Choose location and forecast providers. Several independent providers are merged into one forecast. Your own station comes next.",
+        "title": "Welcome to Weather Fusion",
+        "description": "Weather Fusion combines your own weather station with online forecasts. Where your station measures, your reading counts. The forecast is adjusted to your readings and stays available when the station or the internet is down.\n\n**Setup takes four short steps:** 1. Location, 2. Online providers, 3. Weather station, 4. Map the sensors.\n\nYou can change everything later under *Configure*. The look of the card is set in the card editor (it has its own assistant)."
+      },
+      "location": {
+        "title": "Step 1 of 4: Location",
+        "description": "Where is your station? The height is needed to convert air pressure to sea level.",
         "data": {
           "name": "Name",
           "location": "Location",
-          "elevation": "Station elevation above sea level",
-          "providers": "Forecast providers",
-          "weather_entities": "Existing weather entities as extra providers (optional)",
-          "contact": "Contact (email or URL) – MET Norway only"
+          "elevation": "Station height above sea level"
         },
         "data_description": {
-          "elevation": "Used to reduce station pressure to sea level and for the temperature altitude correction.",
-          "contact": "MET Norway requires contact details in the User-Agent."
+          "elevation": "Used to convert pressure to sea level and for the temperature height correction."
+        }
+      },
+      "provider_mode": {
+        "title": "Step 2 of 4: Online providers",
+        "description": "Where should the forecasts come from?",
+        "data": {
+          "provider_mode": "Choice"
+        }
+      },
+      "providers": {
+        "title": "Step 2 of 4: Choose providers",
+        "description": "Several independent providers are merged into one forecast. With \"Automatic\", providers that match your station better count more.",
+        "data": {
+          "providers": "Forecast providers",
+          "weather_entities": "Existing weather entities as extra providers (optional)",
+          "contact": "Contact (email or URL) – MET Norway only",
+          "weighting": "Weighting of the providers"
+        },
+        "data_description": {
+          "contact": "MET Norway requires contact details in the user agent.",
+          "weighting": "Automatic: providers with a lower error against your station count more."
         }
       },
       "station": {
-        "title": "Your own weather station",
+        "title": "Step 3 of 4: Your weather station",
         "description": "Devices found: {found}. Any station that exists as sensors in Home Assistant works (Zigbee, Wi-Fi/Ecowitt, Matter, MQTT …).",
         "data": {
           "device": "Device"
         }
       },
       "station_map": {
-        "title": "Assign sensors",
+        "title": "Step 4 of 4: Map the sensors",
         "description": "Suggestions are pre-filled. Leave missing values empty.",
         "data": {
           "temperature": "Outdoor temperature",
@@ -75,7 +96,8 @@
         },
         "data_description": {
           "weighting": "Automatic: providers with lower error versus your station count more."
-        }
+        },
+        "description": "Automatic weights the providers by their accuracy against your station. \"All equal\": every provider counts the same. \"Best provider only\": only the most accurate one counts."
       },
       "station": {
         "title": "Weather station (sensors)",
@@ -153,6 +175,12 @@
       "options": {
         "hourly": "Hourly",
         "daily": "Daily"
+      }
+    },
+    "provider_mode_choice": {
+      "options": {
+        "auto": "Automatic (recommended): two or three suitable providers, weighted by accuracy against your station",
+        "custom": "Choose myself: pick providers and weighting"
       }
     }
   },

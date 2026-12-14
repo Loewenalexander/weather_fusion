@@ -143,8 +143,66 @@ class WeatherFusionConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry: ConfigEntry) -> "WeatherFusionOptionsFlow":
         return WeatherFusionOptionsFlow()
 
-    # ------------------------------------------------------------ Schritt 1: Ort + Anbieter
+    # ------------------------------------------------------------ Willkommen (nur Beschreibung)
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return await self.async_step_location()
+        return self.async_show_form(step_id="user", data_schema=vol.Schema({}))
+
+    # ------------------------------------------------------------ Schritt 1: Standort
+    async def async_step_location(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            loc = user_input["location"]
+            lat, lon = float(loc[CONF_LATITUDE]), float(loc[CONF_LONGITUDE])
+            await self.async_set_unique_id(f"{lat:.3f},{lon:.3f}")
+            self._abort_if_unique_id_configured()
+            self._data = {
+                CONF_NAME: user_input[CONF_NAME],
+                CONF_LATITUDE: lat,
+                CONF_LONGITUDE: lon,
+                CONF_ELEVATION: float(user_input[CONF_ELEVATION]),
+                CONF_INTERVAL: DEFAULT_INTERVAL,
+            }
+            return await self.async_step_provider_mode()
+
+        cfg = self.hass.config
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default="Weather Fusion"): TextSelector(),
+                vol.Required("location", default={CONF_LATITUDE: cfg.latitude, CONF_LONGITUDE: cfg.longitude}): LocationSelector(
+                    LocationSelectorConfig(radius=False)
+                ),
+                vol.Required(CONF_ELEVATION, default=float(cfg.elevation or 0)): _num(-400, 5000, 1, "m"),
+            }
+        )
+        return self.async_show_form(step_id="location", data_schema=schema)
+
+    # ------------------------------------------------------------ Schritt 2: Online-Anbieter
+    def _recommended_providers(self) -> list[str]:
+        # Zwei unabhängige Modelle (DWD ICON, ECMWF) + DWD-MOSMIX in Deutschland
+        providers = [PROVIDER_OPEN_METEO_ICON, PROVIDER_OPEN_METEO_ECMWF]
+        providers.append(PROVIDER_BRIGHT_SKY if self.hass.config.country == "DE" else PROVIDER_OPEN_METEO)
+        return providers
+
+    async def async_step_provider_mode(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            if user_input["provider_mode"] == "auto":
+                self._data.update(
+                    {
+                        CONF_PROVIDERS: self._recommended_providers(),
+                        CONF_WEATHER_ENTITIES: [],
+                        CONF_CONTACT: "",
+                        CONF_WEIGHTING: "auto",
+                    }
+                )
+                return await self.async_step_station()
+            return await self.async_step_providers()
+        schema = vol.Schema(
+            {vol.Required("provider_mode", default="auto"): _select(["auto", "custom"], "provider_mode_choice")}
+        )
+        return self.async_show_form(step_id="provider_mode", data_schema=schema)
+
+    async def async_step_providers(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             providers = user_input.get(CONF_PROVIDERS, [])
@@ -155,39 +213,28 @@ class WeatherFusionConfigFlow(ConfigFlow, domain=DOMAIN):
             elif PROVIDER_MET_NO in providers and not contact:
                 errors[CONF_CONTACT] = "contact_required"
             if not errors:
-                loc = user_input["location"]
-                lat, lon = float(loc[CONF_LATITUDE]), float(loc[CONF_LONGITUDE])
-                await self.async_set_unique_id(f"{lat:.3f},{lon:.3f}")
-                self._abort_if_unique_id_configured()
-                self._data = {
-                    CONF_NAME: user_input[CONF_NAME],
-                    CONF_LATITUDE: lat,
-                    CONF_LONGITUDE: lon,
-                    CONF_ELEVATION: float(user_input[CONF_ELEVATION]),
-                    CONF_PROVIDERS: providers,
-                    CONF_WEATHER_ENTITIES: ents,
-                    CONF_CONTACT: contact,
-                    CONF_INTERVAL: DEFAULT_INTERVAL,
-                }
+                self._data.update(
+                    {
+                        CONF_PROVIDERS: providers,
+                        CONF_WEATHER_ENTITIES: ents,
+                        CONF_CONTACT: contact,
+                        CONF_WEIGHTING: user_input[CONF_WEIGHTING],
+                    }
+                )
                 return await self.async_step_station()
-
-        cfg = self.hass.config
-        # Standard: zwei unabhängige Modelle (DWD ICON, ECMWF) + DWD-MOSMIX in Deutschland
-        default_providers = [PROVIDER_OPEN_METEO_ICON, PROVIDER_OPEN_METEO_ECMWF]
-        default_providers.append(PROVIDER_BRIGHT_SKY if cfg.country == "DE" else PROVIDER_OPEN_METEO)
         schema = vol.Schema(
             {
-                vol.Required(CONF_NAME, default="Weather Fusion"): TextSelector(),
-                vol.Required("location", default={CONF_LATITUDE: cfg.latitude, CONF_LONGITUDE: cfg.longitude}): LocationSelector(
-                    LocationSelectorConfig(radius=False)
+                vol.Required(CONF_PROVIDERS, default=self._recommended_providers()): _select(
+                    list(BUILTIN_PROVIDERS), "providers", True
                 ),
-                vol.Required(CONF_ELEVATION, default=float(cfg.elevation or 0)): _num(-400, 5000, 1, "m"),
-                vol.Required(CONF_PROVIDERS, default=default_providers): _select(list(BUILTIN_PROVIDERS), "providers", True),
                 vol.Optional(CONF_WEATHER_ENTITIES): EntitySelector(EntitySelectorConfig(domain="weather", multiple=True)),
                 vol.Optional(CONF_CONTACT): TextSelector(),
+                vol.Required(CONF_WEIGHTING, default="auto"): _select(["auto", "equal", "best"], "weighting"),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="providers", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+        )
 
     # ------------------------------------------------------------ Schritt 2: Station wählen
     async def async_step_station(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

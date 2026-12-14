@@ -2,30 +2,51 @@
   "config": {
     "step": {
       "user": {
-        "title": "Weather Fusion einrichten",
-        "description": "Ort und Vorhersage-Anbieter wählen. Mehrere unabhängige Anbieter werden zu einer Prognose zusammengeführt. Die eigene Station folgt im nächsten Schritt.",
+        "title": "Willkommen bei Weather Fusion",
+        "description": "Weather Fusion verbindet deine eigene Wetterstation mit Online-Vorhersagen. Wo deine Station misst, gilt dein Messwert. Die Vorhersage wird an deine Messwerte angepasst und bleibt auch dann verfügbar, wenn Station oder Internet ausfallen.\n\n**Die Einrichtung dauert vier kurze Schritte:** 1. Standort, 2. Online-Anbieter, 3. Wetterstation, 4. Sensoren zuordnen.\n\nAlles lässt sich später unter *Konfigurieren* ändern. Das Aussehen der Karte stellst du im Karten-Editor ein (dort gibt es einen eigenen Assistenten)."
+      },
+      "location": {
+        "title": "Schritt 1 von 4: Standort",
+        "description": "Wo steht deine Station? Die Höhe wird für die Umrechnung des Luftdrucks auf Meereshöhe gebraucht.",
         "data": {
           "name": "Name",
           "location": "Standort",
-          "elevation": "Höhe der Station über Meer",
-          "providers": "Vorhersage-Anbieter",
-          "weather_entities": "Vorhandene Wetter-Entitäten als zusätzliche Anbieter (optional)",
-          "contact": "Kontakt (E-Mail oder URL) – nur für MET Norway"
+          "elevation": "Höhe der Station über Meer"
         },
         "data_description": {
-          "elevation": "Wird zur Umrechnung des Luftdrucks auf Meereshöhe und für die Temperatur-Höhenkorrektur genutzt.",
-          "contact": "MET Norway verlangt eine Kontaktangabe im User-Agent."
+          "elevation": "Wird zur Umrechnung des Luftdrucks auf Meereshöhe und für die Temperatur-Höhenkorrektur genutzt."
+        }
+      },
+      "provider_mode": {
+        "title": "Schritt 2 von 4: Online-Anbieter",
+        "description": "Woher sollen die Vorhersagen kommen?",
+        "data": {
+          "provider_mode": "Auswahl"
+        }
+      },
+      "providers": {
+        "title": "Schritt 2 von 4: Anbieter auswählen",
+        "description": "Mehrere unabhängige Anbieter werden zu einer Prognose zusammengeführt. Bei „Automatisch“ zählen Anbieter mehr, die deine Station besser treffen.",
+        "data": {
+          "providers": "Vorhersage-Anbieter",
+          "weather_entities": "Vorhandene Wetter-Entitäten als zusätzliche Anbieter (optional)",
+          "contact": "Kontakt (E-Mail oder URL) – nur für MET Norway",
+          "weighting": "Gewichtung der Anbieter"
+        },
+        "data_description": {
+          "contact": "MET Norway verlangt eine Kontaktangabe im User-Agent.",
+          "weighting": "Automatisch: Anbieter mit geringerem Fehler gegenüber deiner Station zählen mehr."
         }
       },
       "station": {
-        "title": "Eigene Wetterstation",
+        "title": "Schritt 3 von 4: Eigene Wetterstation",
         "description": "Erkannte Geräte: {found}. Es funktioniert jede Station, die in Home Assistant als Sensor vorliegt (Zigbee, WLAN/Ecowitt, Matter, MQTT …).",
         "data": {
           "device": "Gerät"
         }
       },
       "station_map": {
-        "title": "Sensoren zuordnen",
+        "title": "Schritt 4 von 4: Sensoren zuordnen",
         "description": "Vorschläge sind vorausgefüllt. Nicht vorhandene Werte einfach leer lassen.",
         "data": {
           "temperature": "Außentemperatur",
@@ -75,7 +96,8 @@
         },
         "data_description": {
           "weighting": "Automatisch: Anbieter mit geringerem Fehler gegenüber deiner Station zählen mehr."
-        }
+        },
+        "description": "Automatisch gewichtet Weather Fusion die Anbieter nach ihrer Genauigkeit gegenüber deiner Station. „Alle gleich“: jeder Anbieter zählt gleich. „Nur der beste Anbieter“: allein der genaueste zählt."
       },
       "station": {
         "title": "Wetterstation (Sensoren)",
@@ -153,6 +175,12 @@
       "options": {
         "hourly": "Stündlich",
         "daily": "Täglich"
+      }
+    },
+    "provider_mode_choice": {
+      "options": {
+        "auto": "Automatisch (empfohlen): zwei bis drei passende Anbieter, nach Genauigkeit gegenüber deiner Station gewichtet",
+        "custom": "Selbst auswählen: Anbieter und Gewichtung festlegen"
       }
     }
   },

@@ -106,38 +106,201 @@ for (const [i, elements] of EVIL.entries()) {
   }
 }
 if (window.__pwn) problems.push('Skript wurde ausgeführt!');
-// 3e) Editor: Beschriftungen vollständig, Formular konsistent
+// 3e) Editor: Reiter, Assistent, Vorschaukarten, Formulare, Standard-Funktionen
 if (!customElements.get('ha-form')) customElements.define('ha-form', class extends HTMLElement {});
 const RAW = /^[a-z]+_[a-z0-9_:]+$/;
-function walk(ed, label, schema, lang) {
+const STUBHASS = mkHass('rainy', 'de', 'full');
+STUBHASS.states['weather.fremd'] = { state: 'sunny', attributes: { temperature: 5, temperature_unit: '°C' } };
+function walk(label, schema, lang, labelFn) {
   for (const f of schema) {
-    if (f.type === 'expandable') { const t = (WF_TXT[lang][f.title] ? f.title : null); if (RAW.test(f.title)) problems.push(`${label}/${lang}: Abschnitt ohne Text ${f.title}`); walk(ed, label, f.schema, lang); continue; }
-    if (f.type === 'grid') { walk(ed, label, f.schema, lang); continue; }
-    if (f.name) { const l = ed._label(f); if (!l || RAW.test(l)) problems.push(`${label}/${lang}: Feld ohne Beschriftung ${f.name}`); }
+    if (f.type === 'expandable') { if (RAW.test(f.title)) problems.push(`${label}/${lang}: Abschnitt ohne Text ${f.title}`); walk(label, f.schema, lang, labelFn); continue; }
+    if (f.type === 'grid') { walk(label, f.schema, lang, labelFn); continue; }
+    if (f.name) { const l = labelFn(f); if (!l || RAW.test(l)) problems.push(`${label}/${lang}: Feld ohne Beschriftung ${f.name}`); }
     const opts = f.selector && f.selector.select && f.selector.select.options;
     if (opts) for (const o of opts) if (!o.label || RAW.test(o.label)) problems.push(`${label}/${lang}: Option ohne Text ${f.name}=${o.value} (${o.label})`);
   }
 }
-for (const lang of ['de', 'en']) {
+function edText(ed, label) {
+  const html = ed.innerHTML.replace(/<style>[\s\S]*?<\/style>/, '');
+  for (const re of BAD) if (re.test(html)) { problems.push(`${label}: Muster ${re} im Editor`); break; }
+  ed.querySelectorAll('.wfe-lb,.wfe-sb,.wfe-tab,.wfe-btn,h3,h4,dt,dd,li,.wfe-head span,.wfe-head b').forEach((n) => {
+    const t = n.textContent.trim();
+    if (!t && !n.classList.contains('wfe-sb')) problems.push(`${label}: leerer Text (${n.className || n.tagName})`);
+    if (RAW.test(t)) problems.push(`${label}: Rohschlüssel sichtbar "${t}"`);
+  });
+}
+const PRISTINE = (k) => JSON.stringify(WF_DEFAULTS[k]);
+function onlyDiffs(label, got) {
+  if (!got) { problems.push(`${label}: kein config-changed`); return; }
+  for (const k of Object.keys(got)) if (!['type', 'entity', 'layout'].includes(k) && JSON.stringify(got[k]) === PRISTINE(k)) problems.push(`${label}: Standardwert gespeichert ${k}`);
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const lsOK = (() => { wfCacheSet({ t: 1 }); const ok = !!wfCacheGet(); wfCacheSet(null); return ok; })();
+function newEditor(lang, wsMode, store) {
   const ed = new WeatherFusionCardEditor();
-  ed._hass = { locale: { language: lang } };
+  document.body.appendChild(ed);
+  const h = Object.assign({}, STUBHASS, { language: lang, locale: { language: lang }, themes: { darkMode: false } });
+  h.callWS = async (m) => {
+    store.calls.push(JSON.parse(JSON.stringify(m)));
+    if (wsMode === 'fail') throw new Error('offline');
+    if (m.type === 'weather_fusion/defaults_get') return { config: store.cfg };
+    if (m.type === 'weather_fusion/defaults_set') { store.cfg = m.config; return { config: m.config }; }
+    throw new Error('unknown ' + m.type);
+  };
+  ed._testHass = h;
   ed.setConfig({ entity: 'weather.t', elements: { temp: { size: 1.2 } } });
-  walk(ed, 'editor-main', ed._form.schema, lang);
-  for (const id of EL_IDS) {
-    ed._elSel = id; ed._update();
-    walk(ed, 'editor-el ' + id, ed._elForm.schema, lang);
-    const o = ed._elOptions().find((x) => x.value === id);
-    if (!o || RAW.test(o.label)) problems.push(`editor/${lang}: Elementname fehlt für ${id}`);
+  ed.hass = h;
+  ed.got = null; ed.addEventListener('config-changed', (e) => { ed.got = e.detail.config; });
+  return ed;
+}
+const vis = (ed) => (ed._tab === 'wizard' ? ed._panes['w' + ed._step] : ed._panes[ed._tab]).el;  // nur der sichtbare Bereich
+const click = (ed, sel) => { const b = (ed._panes ? vis(ed) : ed).querySelector(sel) || ed.querySelector(sel); if (!b) return false; b.click(); return true; };
+async function editorTests() {
+  for (const lang of ['de', 'en']) {
+    const store = { cfg: null, calls: [] };
+    const ed = newEditor(lang, 'ok', store);
+    await tick();
+    const L = `editor/${lang}`;
+    // Assistent: alle Schritte durchgehen, Vor/Zurück
+    ed._tab = 'wizard'; ed._step = 0; ed._update(true);
+    if (!/1/.test(ed.querySelector('.wfe-head').textContent)) problems.push(`${L}: Schrittanzeige fehlt`);
+    for (let s = 0; s < WF_ED_STEPS.length; s++) {
+      edText(ed, `${L}/wizard${s}`);
+      for (const b of ed._formEls) if (b.schema) walk(`${L}/wizard${s}`, b.schema, lang, b.computeLabel);
+      if (s < WF_ED_STEPS.length - 1) { if (!click(ed, '[data-act="next"]')) problems.push(`${L}: Weiter-Knopf fehlt in Schritt ${s}`); }
+    }
+    if (ed._step !== WF_ED_STEPS.length - 1) problems.push(`${L}: Assistent endet nicht im letzten Schritt (${ed._step})`);
+    if (!ed.querySelector('.wfe-sum dt')) problems.push(`${L}: Zusammenfassung fehlt`);
+    click(ed, '[data-act="back"]'); if (ed._step !== WF_ED_STEPS.length - 2) problems.push(`${L}: Zurück wirkt nicht`);
+    click(ed, '[data-act="next"]'); click(ed, '[data-act="finish"]');
+    if (ed._tab !== 'view') problems.push(`${L}: „Fertig“ führt nicht zur Ansicht (${ed._tab})`);
+    // Alle Reiter
+    for (const tab of WF_ED_TABS) {
+      if (!click(ed, `[data-act="tab"][data-v="${tab}"]`)) problems.push(`${L}: Reiter ${tab} fehlt`);
+      if (ed._tab !== tab) problems.push(`${L}: Reiter ${tab} wirkt nicht`);
+      edText(ed, `${L}/tab-${tab}`);
+    }
+    // Alle Formulare (Haupt) beschriftet
+    for (const tab of ['view', 'values', 'design', 'fine']) { ed._tab = tab; ed._update(true); for (const b of ed._panes[tab].blocks) if (b.def.form) walk(`${L}/tab-${tab}`, b.node.schema, lang, b.node.computeLabel); }
+    // Alle Einzelelemente
+    ed._tab = 'fine'; ed._update(true);
+    const elForm = () => ed._panes.fine.blocks.find((b) => b.def.change).node;
+    for (const id of EL_IDS) {
+      ed._elSel = id; ed._update(true);
+      walk(`editor-el ${id}`, elForm().schema, lang, elForm().computeLabel);
+      const o = ed._elOptions().find((x) => x.value === id);
+      if (!o || RAW.test(o.label)) problems.push(`${L}: Elementname fehlt für ${id}`);
+    }
+    // Änderungen ins Konfig-Objekt
+    ed._elSel = 'temp'; ed.got = null;
+    ed._elChanged({ element: 'temp', show: true, size: 1.4, font: 'serif', weight: 'bold', color: '#112233', align: 'default', caps: false, pack: 'default', design: 'default', order: 0, reset: false });
+    if (!ed.got || !ed.got.elements || ed.got.elements.temp.size !== 1.4 || ed.got.elements.temp.font !== 'serif' || 'align' in ed.got.elements.temp) problems.push(`${L}: Element-Änderung falsch ${JSON.stringify(ed.got)}`);
+    onlyDiffs(`${L}/element`, ed.got);
+    ed._elChanged({ element: 'temp', reset: true });
+    if (!ed.got || (ed.got.elements && ed.got.elements.temp)) problems.push(`${L}: Zurücksetzen (Element) wirkt nicht ${JSON.stringify(ed.got)}`);
+    // Vorschaukarten: jede Karte anklicken, Konfig muss stimmen
+    for (const tab of ['view', 'design']) {
+      ed._tab = tab; ed._update(true);
+      const picks = [...vis(ed).querySelectorAll('[data-pick]')].map((b) => [b.dataset.pick, b.dataset.v]);
+      if (picks.length < (tab === 'view' ? 7 : 15)) problems.push(`${L}/${tab}: zu wenige Vorschaukarten (${picks.length})`);
+      for (const [name, v] of picks) {
+        ed.got = null;
+        if (!click(ed, `[data-pick="${name}"][data-v="${v}"]`)) { problems.push(`${L}: Karte ${name}=${v} verschwunden`); continue; }
+        if (ed._config[name] !== v) problems.push(`${L}: Karte ${name}=${v} setzt nichts (${ed._config[name]})`);
+        onlyDiffs(`${L}/pick ${name}=${v}`, ed.got);
+        if (!vis(ed).querySelector(`[data-pick="${name}"][data-v="${v}"].on`)) problems.push(`${L}: Karte ${name}=${v} nicht markiert`);
+        if (vis(ed).querySelectorAll(`[data-pick="${name}"].on`).length !== 1) problems.push(`${L}: ${name}: nicht genau eine Karte markiert`);
+      }
+      edText(ed, `${L}/picks-${tab}`);
+    }
+    // Ungültige Karte wird abgelehnt
+    const before = JSON.stringify(ed._config); ed._pick('pack', '<img src=x onerror=window.__pwn=1>'); ed._pick('nope', 'x'); ed._pick('__proto__', 'x'); ed._pick('constructor', 'x'); ed._act('step', '99'); ed._act('preset', '__proto__'); ed._act('tab', 'zzz');
+    if (JSON.stringify(ed._config) !== before) problems.push(`${L}: ungültige Auswahl hat Konfig verändert`);
+    // Schnellauswahl
+    ed._tab = 'values'; ed._update(true);
+    for (const k of Object.keys(WF_PRESETS)) {
+      click(ed, `[data-act="preset"][data-v="${k}"]`);
+      if (JSON.stringify(ed._config.attributes) !== JSON.stringify(WF_PRESETS[k])) problems.push(`${L}: Schnellauswahl ${k} falsch`);
+      if (!vis(ed).querySelector(`[data-act="preset"][data-v="${k}"].on`)) problems.push(`${L}: Schnellauswahl ${k} nicht markiert`);
+    }
+    for (const k of WF_PRESETS.many) if (!WF_ATTRS.includes(k)) problems.push(`${L}: Preset enthält unbekannten Wert ${k}`);
+    // --- Standard-Reiter ---
+    ed._tab = 'std'; ed._update(true);
+    ed._set({ pack: 'line', scheme: 'dark', layout: 'tiles', attributes: ['humidity'], elements: { temp: { size: 2 } } });
+    // Zurücksetzen: erst Nachfrage, „Abbrechen“ ändert nichts
+    const snap = JSON.stringify(ed._config);
+    click(ed, '[data-act="reset-all"]');
+    if (!ed.querySelector('[data-act="sure-yes"]')) problems.push(`${L}: keine Rückfrage vor dem Zurücksetzen`);
+    click(ed, '[data-act="sure-no"]');
+    if (JSON.stringify(ed._config) !== snap) problems.push(`${L}: Abbrechen hat Konfig verändert`);
+    if (ed.querySelector('[data-act="sure-yes"]')) problems.push(`${L}: Rückfrage bleibt nach Abbrechen`);
+    // Eigenen Standard speichern
+    store.calls.length = 0; ed.got = null;
+    click(ed, '[data-act="save-default"]'); await tick(); await tick();
+    const setCall = store.calls.find((c) => c.type === 'weather_fusion/defaults_set');
+    if (!setCall || !setCall.config) problems.push(`${L}: Standard wurde nicht an den Server gesendet`);
+    else {
+      if (['type', 'entity', 'irradiance_entity'].some((k) => k in setCall.config)) problems.push(`${L}: Standard enthält Karten-spezifische Werte ${JSON.stringify(setCall.config)}`);
+      if (setCall.config.pack !== 'line' || setCall.config.scheme !== 'dark' || setCall.config.layout !== 'tiles') problems.push(`${L}: Standard falsch ${JSON.stringify(setCall.config)}`);
+      for (const k of Object.keys(setCall.config)) if (k !== 'layout' && JSON.stringify(setCall.config[k]) === PRISTINE(k)) problems.push(`${L}: Standard speichert Werkswert ${k}`);
+    }
+    if (lsOK && (!wfCacheGet() || wfCacheGet().pack !== 'line')) problems.push(`${L}: lokaler Zwischenspeicher fehlt`);
+    if (ed._msg !== ed._t('ed_std_saved')) problems.push(`${L}: Meldung nach Speichern falsch "${ed._msg}"`);
+    if (!ed.querySelector('[data-act="load-default"]') || !ed.querySelector('[data-act="del-default"]')) problems.push(`${L}: Laden/Löschen-Knopf fehlt nach Speichern`);
+    if (ed.got) problems.push(`${L}: Speichern des Standards hat die Karte verändert`);
+    // neue Karte startet mit dem Standard
+    if (lsOK) {
+      const stub = WeatherFusionCard.getStubConfig(STUBHASS);
+      if (stub.pack !== 'line' || stub.layout !== 'tiles' || stub.type !== 'custom:weather-fusion-card' || stub.entity !== 'weather.t') problems.push(`${L}: getStubConfig ohne Standard ${JSON.stringify(stub)}`);
+    }
+    // Alles zurücksetzen
+    click(ed, '[data-act="reset-all"]'); ed.got = null; click(ed, '[data-act="sure-yes"]');
+    const exp = { ...WF_DEFAULTS, type: ed._config.type, entity: 'weather.t' };
+    for (const k of Object.keys(WF_DEFAULTS)) if (JSON.stringify(ed._config[k]) !== JSON.stringify(exp[k])) problems.push(`${L}: Reset lässt ${k} stehen`);
+    if (ed._config.entity !== 'weather.t') problems.push(`${L}: Reset entfernt die Entität`);
+    onlyDiffs(`${L}/reset`, ed.got);
+    if (!ed.got || Object.keys(ed.got).some((k) => !['type', 'entity', 'layout'].includes(k))) problems.push(`${L}: Reset gibt mehr als Grundwerte aus ${JSON.stringify(ed.got)}`);
+    // Eigenen Standard anwenden
+    ed._set({ pack: 'sketch' }); click(ed, '[data-act="load-default"]');
+    if (ed._config.pack !== 'line' || ed._config.layout !== 'tiles' || ed._config.entity !== 'weather.t') problems.push(`${L}: Standard anwenden falsch ${ed._config.pack}/${ed._config.layout}/${ed._config.entity}`);
+    // Nur Elemente zurücksetzen
+    ed._set({ elements: { temp: { size: 2 } } }); click(ed, '[data-act="reset-el"]'); click(ed, '[data-act="sure-yes"]');
+    if (Object.keys(ed._config.elements).length || ed._config.pack !== 'line') problems.push(`${L}: „Nur Elemente“ falsch`);
+    // Standard löschen
+    store.calls.length = 0; click(ed, '[data-act="del-default"]'); await tick(); await tick();
+    const del = store.calls.find((c) => c.type === 'weather_fusion/defaults_set');
+    if (!del || del.config !== null) problems.push(`${L}: Löschen sendet kein null`);
+    if (ed._udef) problems.push(`${L}: Standard nach Löschen noch da`);
+    if (lsOK && wfCacheGet()) problems.push(`${L}: Zwischenspeicher nach Löschen nicht leer`);
+    if (ed.querySelector('[data-act="load-default"]')) problems.push(`${L}: Laden-Knopf nach Löschen noch da`);
+    if (lsOK && WeatherFusionCard.getStubConfig(STUBHASS).pack === 'line') problems.push(`${L}: getStubConfig nutzt gelöschten Standard`);
+    // Vorhandener Standard auf dem Server wird beim Öffnen geladen
+    store.cfg = { pack: 'paper', layout: 'compact' };
+    const ed2 = newEditor(lang, 'ok', store); await tick(); await tick();
+    if (!ed2._udef || ed2._udef.pack !== 'paper') problems.push(`${L}: Standard vom Server nicht geladen`);
+    ed2._tab = 'std'; ed2._update(true);
+    if (!ed2.querySelector('[data-act="load-default"]')) problems.push(`${L}: Standard vom Server ohne Laden-Knopf`);
+    // Server nicht erreichbar: nur lokal speichern, ehrliche Meldung
+    wfCacheSet(null);
+    const ed3 = newEditor(lang, 'fail', { cfg: null, calls: [] }); await tick(); await tick();
+    ed3._tab = 'std'; ed3._update(true); ed3._set({ pack: 'line' });
+    click(ed3, '[data-act="save-default"]'); await tick(); await tick();
+    if (ed3._msg !== ed3._t('ed_std_saved_local')) problems.push(`${L}: Offline-Meldung falsch "${ed3._msg}"`);
+    if (lsOK && (!wfCacheGet() || wfCacheGet().pack !== 'line')) problems.push(`${L}: Offline-Standard nicht lokal gespeichert`);
+    wfCacheSet(null);
+    // Status-Anzeige: Weather-Fusion-Entität, fremde Entität, keine Entität
+    for (const [cfg, expect] of [[{ entity: 'weather.t' }, 'ed_st_ok'], [{ entity: 'weather.fremd' }, 'ed_st_foreign'], [{ entity: 'weather.gibts_nicht' }, 'ed_st_none']]) {
+      const e = newEditor(lang, 'ok', { cfg: null, calls: [] }); e.setConfig(cfg); e._tab = 'view'; e._update(true);
+      const want = e._t(expect).replace(/\{.*?\}.*/, '');
+      if (!e.textContent.includes(want)) problems.push(`${L}: Status ${cfg.entity} zeigt nicht „${want}“`);
+      edText(e, `${L}/status ${cfg.entity}`);
+      if (expect === 'ed_st_ok' && !e.querySelector('a[href="/config/integrations/integration/weather_fusion"]')) problems.push(`${L}: Link zur Integration fehlt`);
+      e.remove();
+    }
+    ed.remove(); ed2.remove(); ed3.remove();
   }
-  // Änderungen ins Konfig-Objekt schreiben
-  let got = null; ed.addEventListener('config-changed', (e) => { got = e.detail.config; });
-  ed._elSel = 'temp';
-  ed._elChanged({ element: 'temp', show: true, size: 1.4, font: 'serif', weight: 'bold', color: '#112233', align: 'default', caps: false, pack: 'default', design: 'default', order: 0, reset: false });
-  if (!got || !got.elements || got.elements.temp.size !== 1.4 || got.elements.temp.font !== 'serif' || 'align' in got.elements.temp) problems.push(`editor/${lang}: Element-Änderung falsch ${JSON.stringify(got)}`);
-  if (got && ('pack' in got || 'scheme' in got)) problems.push(`editor/${lang}: Standardwerte gespeichert ${JSON.stringify(got)}`);
-  ed.setConfig(got);
-  ed._elChanged({ element: 'temp', reset: true });
-  if (!got || (got.elements && got.elements.temp)) problems.push(`editor/${lang}: Zurücksetzen wirkt nicht ${JSON.stringify(got)}`);
+  // Editor ohne hass / ohne Konfig darf nicht abstürzen
+  try { const e = new WeatherFusionCardEditor(); e.hass = STUBHASS; const e2 = new WeatherFusionCardEditor(); e2.setConfig({}); e2.hass = undefined; } catch (err) { problems.push('editor ohne hass/Konfig: ' + err.message); }
 }
 // 4) Breiten
 for (const w of [220, 300, 380, 520, 900]) for (const layout of ['chart', 'compact', 'tiles', 'minimal']) check(`width ${w}/${layout}`, { layout, attributes: ALL_ATTRS, forecast_rows: ALL_ROWS }, 'rainy', 'de', 'full', w);
@@ -145,8 +308,8 @@ for (const w of [220, 300, 380, 520, 900]) for (const layout of ['chart', 'compa
 const de = Object.keys(WF_TXT.de), en = Object.keys(WF_TXT.en);
 de.filter((k) => !en.includes(k)).forEach((k) => problems.push('Text nur in de: ' + k));
 en.filter((k) => !de.includes(k)).forEach((k) => problems.push('Text nur in en: ' + k));
-setTimeout(() => {
-  document.getElementById('result').textContent = JSON.stringify({ checked: count, problems: problems.slice(0, 40), nproblems: problems.length, errors: window.__errors.slice(0, 20), nerrors: window.__errors.length });
+editorTests().catch((e) => problems.push('Editor-Test abgebrochen: ' + e.message + ' @' + (e.stack || '').split('\n')[1])).then(() => setTimeout(() => {
+  document.getElementById('result').textContent = JSON.stringify({ checked: count, ls: lsOK, problems: problems.slice(0, 40), nproblems: problems.length, errors: window.__errors.slice(0, 20), nerrors: window.__errors.length });
   document.title = 'done';
-}, 600);
+}, 600));
 </script></body></html>

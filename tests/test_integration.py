@@ -227,10 +227,17 @@ async def test_config_flow_discovers_station_and_creates_entry(hass: HomeAssista
     ent_reg.async_get_or_create("sensor", "mqtt", "lamp_power", suggested_object_id="lamp_power", device_id=other.id, unit_of_measurement="W")
 
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-    assert result["type"] == "form" and result["step_id"] == "user"
+    assert result["type"] == "form" and result["step_id"] == "user"  # Willkommen (nur Beschreibung)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "location"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         CONF_NAME: "Bebra", "location": {CONF_LATITUDE: 50.83, CONF_LONGITUDE: 9.79}, CONF_ELEVATION: 250,
-        CONF_PROVIDERS: ["open_meteo_icon", "open_meteo_ecmwf"],
+    })
+    assert result["step_id"] == "provider_mode"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider_mode": "custom"})
+    assert result["step_id"] == "providers"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {
+        CONF_PROVIDERS: ["open_meteo_icon", "open_meteo_ecmwf"], "weighting": "equal",
     })
     assert result["step_id"] == "station"
     schema_default = [k for k in result["data_schema"].schema if k == "device"][0].default()
@@ -251,20 +258,59 @@ async def test_config_flow_discovers_station_and_creates_entry(hass: HomeAssista
     assert result["type"] == "create_entry"
     assert result["data"][CONF_STATION]["temperature"] == "sensor.ws90_temperature"
     assert result["data"][CONF_PROVIDERS] == ["open_meteo_icon", "open_meteo_ecmwf"]
+    assert result["data"]["weighting"] == "equal"
 
 
 async def test_config_flow_validation_and_no_station(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
     mock_open_meteo(aioclient_mock)
-    base = {CONF_NAME: "X", "location": {CONF_LATITUDE: 1.0, CONF_LONGITUDE: 2.0}, CONF_ELEVATION: 0}
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-    r = await hass.config_entries.flow.async_configure(r["flow_id"], {**base, CONF_PROVIDERS: []})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {CONF_NAME: "X", "location": {CONF_LATITUDE: 1.0, CONF_LONGITUDE: 2.0}, CONF_ELEVATION: 0}
+    )
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"provider_mode": "custom"})
+    assert r["step_id"] == "providers"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {CONF_PROVIDERS: [], "weighting": "auto"})
     assert r["errors"]["base"] == "no_provider"
-    r = await hass.config_entries.flow.async_configure(r["flow_id"], {**base, CONF_PROVIDERS: ["met_no"]})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {CONF_PROVIDERS: ["met_no"], "weighting": "auto"})
     assert r["errors"][CONF_CONTACT] == "contact_required"
-    r = await hass.config_entries.flow.async_configure(r["flow_id"], {**base, CONF_PROVIDERS: ["met_no"], CONF_CONTACT: "me@example.org"})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {CONF_PROVIDERS: ["met_no"], CONF_CONTACT: "me@example.org", "weighting": "auto"}
+    )
     assert r["step_id"] == "station"
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"device": "__none__"})
     assert r["type"] == "create_entry" and r["data"][CONF_STATION] == {}
+
+
+async def test_config_flow_automatic_providers_need_no_contact(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
+    """„Automatisch“: empfohlene Anbieter, Gewichtung nach Genauigkeit, keine weitere Frage."""
+    mock_open_meteo(aioclient_mock)
+    hass.config.country = "DE"
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {CONF_NAME: "Auto", "location": {CONF_LATITUDE: 3.0, CONF_LONGITUDE: 4.0}, CONF_ELEVATION: 10}
+    )
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"provider_mode": "auto"})
+    assert r["step_id"] == "station"  # Anbieter-Schritt wird übersprungen
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"device": "__none__"})
+    assert r["type"] == "create_entry"
+    assert r["data"][CONF_PROVIDERS] == ["open_meteo_icon", "open_meteo_ecmwf", "bright_sky"]
+    assert r["data"]["weighting"] == "auto" and r["data"][CONF_CONTACT] == ""
+
+
+async def test_config_flow_welcome_and_steps_have_texts():
+    """Jeder Schritt hat Titel und Beschreibung in beiden Sprachen."""
+    import json
+    from pathlib import Path
+    base = Path(__file__).resolve().parents[1] / "custom_components" / "weather_fusion"
+    for f in ("strings.json", "translations/de.json", "translations/en.json"):
+        d = json.loads((base / f).read_text(encoding="utf-8"))
+        for step in ("user", "location", "provider_mode", "providers", "station", "station_map"):
+            assert d["config"]["step"][step]["title"], (f, step)
+        for step in ("user", "location", "provider_mode", "providers"):
+            assert d["config"]["step"][step]["description"], (f, step)
+        assert {"auto", "custom"} <= set(d["selector"]["provider_mode_choice"]["options"]), f
 
 
 async def test_options_flow_changes_are_applied(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):

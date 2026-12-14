@@ -2,8 +2,8 @@
 
 Wetter-Integration für Home Assistant (HACS), die **die eigene Wetterstation mit mehreren Vorhersage-Anbietern verrechnet**, damit die Vorhersage zu dem passt, was bei dir vor der Tür wirklich gemessen wird. Dazu eine eigene Lovelace-Karte im Stil der [weather-chart-card-ha](https://github.com/w4mhi/weather-chart-card-ha) (nur die Idee, kein Code und keine Grafiken übernommen).
 
-> **Status: 0.3.1, ungetestet in einer echten Home-Assistant-Installation.**
-> Getestet wurde nur mit der Test-Umgebung von HA 2026.2.3 (97 automatische Tests, darunter eine Karten-Matrix mit rund 1160 Darstellungs-Konfigurationen in einem Headless-Browser). Die Anbieter-APIs wurden nicht live abgefragt. Siehe „Bekannte Grenzen“.
+> **Status: 0.4.0, ungetestet in einer echten Home-Assistant-Installation.**
+> Getestet wurde nur mit der Test-Umgebung von HA 2026.2.3 (103 automatische Tests, darunter eine Karten-Matrix mit rund 1160 Darstellungs-Konfigurationen in einem Headless-Browser). Die Anbieter-APIs wurden nicht live abgefragt. Siehe „Bekannte Grenzen“.
 
 ## Was sie macht
 
@@ -12,11 +12,12 @@ Wetter-Integration für Home Assistant (HACS), die **die eigene Wetterstation mi
 - **Abweichung Station ↔ Vorhersage** (Temperatur, Feuchte, Luftdruck, Wind, Regen, Einstrahlung) wird in die Vorhersage eingerechnet. Kurzfristig voll, mit der Zeit klingt sie ab, ein langsam lernender Dauer-Versatz bleibt.
 - **Plausibilitätsprüfung** für Station und Anbieter: Wertebereich, veraltete Messwerte, Sprünge, Ausreißer gegen die anderen Anbieter, Böen ≥ Wind, Luftdruck absolut/auf Meereshöhe.
 - **Ausfallsicher**: Station weg → nur Anbieter. Anbieter weg → Station + zuletzt gespeicherte Vorhersage. Alles weg → `unavailable`. Zustand überlebt einen Neustart ohne Internet. Fehlerhafte Anbieter werden mit steigender Pause erneut versucht.
-- **Einrichtung per Oberfläche**: Standort, Anbieter, automatisch erkannte Stationssensoren (Zigbee, WLAN, Matter … alles, was als normale Sensor-Entität in HA vorhanden ist), Zuordnung mit Vorschlägen.
+- **Einrichtungs-Assistent**: Willkommen → Standort → Anbieter („Automatisch“ oder selbst wählen) → automatisch erkannte Stationssensoren (Zigbee, WLAN, Matter … alles, was als normale Sensor-Entität in HA vorhanden ist) → Zuordnung mit Vorschlägen.
 - **Alles später änderbar**: Zahnrad der Integration → *Konfigurieren* (Anbieter, Station, Feinabstimmung, Plausibilität).
 - **Viele Werte**: Temperatur, gefühlte Temperatur, Taupunkt, Luftfeuchte, Luftdruck, Wind/Böen/Richtung, Bewölkung, Sichtweite, **UV-Index**, Niederschlag und -wahrscheinlichkeit, Strahlung, **Sonnenaufgang/-untergang**, Tageslichtdauer, **Mondphase**, Regen der letzten 24 h (gemessen).
 - **Zwei Wetter-Entitäten**: `weather.<name>` (Station + Prognose verrechnet) und „Online-Prognose“ (Entity-ID je nach HA-Sprache z. B. `weather.<name>_online_prognose`; reiner Mittelwert der Anbieter, **ohne** Stationsabgleich). Die Karte nutzt beide für den Regler „Eigene Station / Beides / Online-Prognose“.
 - **Für fremde Stationen gedacht**: Die Zuordnung der Sensoren erkennt Einheiten (°F, inHg, mph, in, in/h, m/s, Knoten, kPa …) und typische Namen von Ecowitt, WeatherFlow Tempest und Netatmo (siehe „Andere Stationen“). Alles lässt sich unter *Konfigurieren → Station* von Hand ändern.
+- **Karten-Editor mit Assistent und Vorschaubildern**: Layout, Datenquelle, Symbol-Pakete (hell und dunkel nebeneinander), Wolken-, Sonnen- und Linienformen werden als Bilder zum Anklicken gezeigt. Dazu eigener Standard speichern, laden und alles zurücksetzen (siehe „Karten-Editor“).
 - **Karte stark einstellbar**: Anzeige-Pakete, Hell/Dunkel, Wochentag und/oder Datum in der Tagesvorhersage und für jedes Element einzeln Größe, Schrift, Farbe, Ausrichtung, Reihenfolge und Ein-/Ausblenden (siehe „Einzelne Elemente“).
 - **Fehlersuche eingebaut**: Sensor „Stationseingänge“ (zeigt je Wert, welcher Sensor gelesen wird und ob er „ok“ ist) und Diagnose-Download (Zahnrad → *Diagnose herunterladen*, Standort wird geschwärzt).
 - **Schnittstelle für Weiterverarbeitung** (z. B. PV-Prognose): Sensoren und ein Dienst, siehe unten.
@@ -28,7 +29,7 @@ Wetter-Integration für Home Assistant (HACS), die **die eigene Wetterstation mi
 1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/Loewenalexander/weather_fusion` einfügen → Typ **Integration**.
 2. *Weather Fusion* herunterladen, Home Assistant neu starten.
 
-**Wichtig bei Updates:** HACS lädt die neueste **Release** (Tag) von GitHub, nicht den Stand von `main`. Nach dem Hochladen neuer Dateien muss auf GitHub unter *Releases → Draft a new release* eine **neue** Release mit **neuem Tag** (z. B. `0.3.2`) veröffentlicht werden. Sonst installiert HACS weiter die alte Release, auch wenn `main` neuer ist. Danach in HACS ⋮ → *Informationen neu laden* und *Aktualisieren*.
+**Wichtig bei Updates:** HACS lädt die neueste **Release** (Tag) von GitHub, nicht den Stand von `main`. Nach dem Hochladen neuer Dateien muss auf GitHub unter *Releases → Draft a new release* eine **neue** Release mit **neuem Tag** (z. B. `0.4.1`) veröffentlicht werden. Sonst installiert HACS weiter die alte Release, auch wenn `main` neuer ist. Danach in HACS ⋮ → *Informationen neu laden* und *Aktualisieren*.
 
 ### Manuell
 
@@ -38,11 +39,13 @@ Ordner `custom_components/weather_fusion` nach `/config/custom_components/` kopi
 
 *Einstellungen → Geräte & Dienste → Integration hinzufügen → Weather Fusion.*
 
-1. Name, Standort, Höhe über NN, Anbieter. Für **MET Norway** ist eine Kontakt-Adresse Pflicht (Nutzungsbedingungen verlangen sie im User-Agent).
-2. Stationsgeräte werden gefunden und vorgeschlagen. Zuordnung prüfen.
-3. Fertig. Die Karte ist automatisch registriert.
+1. **Willkommen**: Kurzbeschreibung, was die Integration macht.
+2. **Standort**: Name, Standort, Höhe über NN.
+3. **Online-Anbieter**: *Automatisch* (empfohlen, keine weitere Eingabe nötig) oder *Selbst auswählen* (Anbieter, eigene `weather.*`-Entitäten, Gewichtung nach Genauigkeit / gleich / bester). Für **MET Norway** ist eine Kontakt-Adresse Pflicht (Nutzungsbedingungen verlangen sie im User-Agent).
+4. **Station**: Stationsgeräte werden gefunden und vorgeschlagen. Zuordnung prüfen.
+5. Fertig. Die Karte ist automatisch registriert.
 
-Standard-Anbieter: ICON + ECMWF + (Bright Sky bei Land „DE“, sonst Open-Meteo best match).
+Automatisch heißt: ICON + ECMWF + (Bright Sky bei Land „DE“, sonst Open-Meteo best match), Gewichtung nach Genauigkeit.
 
 ## Karte
 
@@ -53,6 +56,23 @@ type: custom:weather-fusion-card
 entity: weather.wetterstation_bebra
 layout: chart          # chart | compact | tiles | minimal
 ```
+
+### Karten-Editor
+
+Reiter oben im Editor:
+
+| Reiter | Inhalt |
+|---|---|
+| **Assistent** | 6 Schritte: Willkommen (kurze Beschreibung) → Quelle → Ansicht → Werte → Design → Zusammenfassung |
+| **Ansicht** | Datenquelle (Bilder: Station / Beides / Online) mit Statusanzeige, Layout (4 Skizzen), Vorhersage |
+| **Werte** | Schnellauswahl Wenig / Standard / Viel / Alles, Bereiche ein-/ausblenden, einzelne Werte |
+| **Design** | Symbol-Pakete mit Vorschau in Hell und Dunkel, Hell/Dunkel, Wolken-, Sonnen-, Linienform (je als Vorschaubild), Hintergrund, Animation |
+| **Feinschliff** | Schrift, Größen, Farben und „Einzelne Elemente“ |
+| **Standard** | Alles zurücksetzen (mit Rückfrage), eigenen Standard speichern / anwenden / löschen |
+
+Die Statusanzeige zeigt, wie viele Werte von deiner Station kommen und wie viele Online-Anbieter aktiv sind. **Station und Anbieter selbst** wählst du nicht in der Karte, sondern in der Integration (*Einstellungen → Geräte & Dienste → Weather Fusion → Konfigurieren*). Die Karte verlinkt dorthin.
+
+**Eigener Standard:** „Aktuelle Einstellungen als meinen Standard speichern“ legt alle Karten-Einstellungen **außer** Wetter-Entität und Strahlungs-Sensor ab. Er wird in Home Assistant gespeichert (gilt auf allen Geräten, Speichern nur als Administrator). Neue Karten starten damit. Ist der Server nicht erreichbar, wird nur im Browser gespeichert und der Editor sagt das. „Alles zurücksetzen“ stellt die Werkseinstellungen wieder her und behält die Wetter-Entität. Der Standard wird über zwei WebSocket-Befehle gelesen und geschrieben: `weather_fusion/defaults_get` (jeder Benutzer) und `weather_fusion/defaults_set` (nur Administratoren).
 
 ### Regler „Eigene Station / Beides / Online-Prognose“
 
@@ -201,7 +221,7 @@ Die Globalstrahlung kommt aus den Anbietern, wird mit einem Strahlungssensor der
 - Lux → W/m² nutzt den Näherungsfaktor 126,7 (Lux pro W/m²). Ein echter Strahlungssensor ist deutlich besser.
 - Der Dauer-Versatz lernt langsam (Halbwertszeit 72 h) und kennt keinen Tagesgang. Die Anbieter-Fehler (MAE) werden gegen den aktuellen Anbieter-Wert gemessen, nicht gegen die echte Vorhersagegüte nach Vorlaufzeit.
 - Die Pakete sind auf Aussehen und Fehlerfreiheit geprüft (Screenshots, 1160 Konfigurationen ohne Fehler), nicht auf Geschmack. Ob 5 Pakete in Hell und Dunkel auf deinem Gerät gut aussehen, siehst nur du.
-- Karten-Editor nur gegen eine Attrappe von `ha-form` getestet, nicht im echten Frontend. Auch Regler, Animationen und Designs wurden nur in einem Headless-Browser geprüft.
+- Karten-Editor nur gegen eine Attrappe von `ha-form` getestet, nicht im echten Frontend (Vorschaubilder, Assistent und Standard-Funktionen wurden in einem Headless-Browser durchgeklickt, die Bilder als Screenshot geprüft). Auch Regler, Animationen und Designs wurden nur in einem Headless-Browser geprüft.
 - UV-Index: Anbieter-Werte nicht live geprüft (Open-Meteo `uv_index`, MET Norway nur stündlich über `/complete`, nicht in 6-Stunden-Schritten). Die Schätzung ohne Anbieter ist eine Näherung, kein Messwert.
 - Regen-Erkennung: Es zählt eine Regenrate (mm/h), ein „Regen erkannt“-Schalter oder die Ableitung aus einem Regenzähler (mm). Aus dem Zähler lässt sich Regen erst nach ca. 10–20 Minuten erkennen, und sehr leichter Nieselregen unter der Kippmenge der Station bleibt unsichtbar. „Trocken“ wird aus dem Zähler nie behauptet.
 - Ob der Regen-Fehler auf deinem System wirklich daran lag, dass nur ein Zähler zugeordnet war, ist eine Vermutung. Der Sensor „Stationseingänge“ und die Fußzeile der Karte zeigen, woher das Symbol kommt.
