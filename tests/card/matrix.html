@@ -1,0 +1,152 @@
+<!doctype html><html><head><meta charset="utf-8"><title>wf-card-matrix</title>
+<style>body{font-family:sans-serif;margin:0} .box{width:420px;display:inline-block;vertical-align:top}</style></head><body>
+<div id="w"></div><pre id="result"></pre>
+<script>
+window.__errors = [];
+window.addEventListener('error', (e) => window.__errors.push('uncaught: ' + e.message + ' @' + (e.lineno || '')));
+const _ce = console.error; console.error = (...a) => { window.__errors.push('console.error: ' + a.join(' ')); _ce.apply(console, a); };
+</script>
+<script src="../../custom_components/weather_fusion/www/weather-fusion-card.js"></script>
+<script>
+const NOW = new Date();
+const CONDS = Object.keys(WF_COND.en);
+function hours(off, withExtra) {
+  const out = [];
+  for (let i = 0; i < 72; i++) {
+    const t = new Date(Math.floor(NOW / 3600000) * 3600000 + i * 3600000);
+    out.push({ datetime: t.toISOString(), temperature: 6 + off + 3 * Math.sin(i / 4), precipitation: i % 5 === 0 ? 1.2 : 0, precipitation_probability: [0, 30, 60][i % 3],
+      pressure: 990 + i * 0.1, wind_speed: 12 + i % 6, wind_bearing: (200 + i * 5) % 360, condition: CONDS[i % CONDS.length], humidity: 80 - i % 9,
+      cloud_coverage: 70, uv_index: Math.max(0, 3 * Math.sin((i - 6) / 4)), dew_point: 3, wind_gust_speed: 25 });
+  }
+  return out;
+}
+function days(off) {
+  return Array.from({ length: 8 }, (_, i) => ({ datetime: new Date(Date.UTC(NOW.getUTCFullYear(), NOW.getUTCMonth(), NOW.getUTCDate() + i)).toISOString(),
+    temperature: 8 + off + i % 4, templow: 2 + off, precipitation: i % 3 ? 0.4 : 9, precipitation_probability: 50, condition: CONDS[i % CONDS.length], wind_speed: 15, wind_bearing: 250 }));
+}
+// variant: full | sparse (nur Temperatur) | unavailable | plain (kein Online-Partner)
+function mkHass(cond, lang, variant) {
+  const base = { temperature_unit: '°C', pressure_unit: 'hPa', wind_speed_unit: 'km/h', precipitation_unit: 'mm', visibility_unit: 'km' };
+  const rise = new Date(NOW); rise.setUTCHours(6, 40, 0, 0); const set = new Date(NOW); set.setUTCHours(15, 20, 0, 0);
+  const full = { temperature: 7.0, apparent_temperature: 3.1, dew_point: 4.6, humidity: 85, pressure: 993.8, wind_speed: 14, wind_gust_speed: 25, wind_bearing: 210,
+    cloud_coverage: 70, uv_index: 1.4, visibility: 18.4, irradiance: 220, rain_last_24h: 3.2, rain_rate: 0.8, sunrise: rise.toISOString(), sunset: set.toISOString(),
+    daylight_hours: 8.7, moon_phase: 'waxing_gibbous', moon_phase_fraction: 0.3,
+    wf_entry: 'abc', source_mode: 'fusion', quality: 'full', best_provider: 'open_meteo_icon', providers_used: ['open_meteo_icon', 'met_no'],
+    sources: { temperature: 'station', humidity: 'station', pressure: 'station', wind_speed: 'station', wind_gust: 'station', wind_bearing: 'station', dew_point: 'station',
+      apparent_temperature: 'station', uv_index: 'estimate', visibility: 'forecast', cloud_cover: 'forecast', rain_24h: 'station', radiation: 'station', condition: 'station' },
+    station_history: Array.from({ length: 25 }, (_, i) => ({ datetime: new Date(NOW - (24 - i) * 3600000).toISOString(), temperature: 5 + i / 8, humidity: 80, pressure: 992 + i / 10, wind_speed: 10, wind_bearing: 200, precipitation: i % 7 ? 0 : 0.5 })) };
+  const sparse = { temperature: 7.0, wf_entry: 'abc', source_mode: 'fusion', quality: 'station_only', sources: { temperature: 'station' } };
+  const main = { state: cond, attributes: Object.assign({}, base, variant === 'sparse' ? sparse : full) };
+  const states = { 'weather.t': main };
+  if (variant === 'unavailable') main.state = 'unavailable';
+  if (variant === 'plain') { delete main.attributes.wf_entry; delete main.attributes.source_mode; }
+  else states['weather.t_online'] = { state: 'partlycloudy', attributes: Object.assign({}, base, full, { temperature: 6.2, humidity: 80, source_mode: 'online', sources: undefined }) };
+  return { language: lang, locale: { language: lang }, themes: { darkMode: false }, config: { latitude: 50.83, longitude: 9.79 }, states,
+    connection: { subscribeMessage: (cb, msg) => { const on = msg.entity_id === 'weather.t_online'; setTimeout(() => cb({ forecast: msg.forecast_type === 'hourly' ? hours(on ? -0.8 : 0) : days(on ? -1 : 0) }), 0); return Promise.resolve(() => {}); } } };
+}
+const BAD = [/undefined/, /\bNaN\b/, /\[object/, /\bnull\b/];
+let count = 0; const problems = [];
+function check(label, cfg, cond, lang, variant, width) {
+  count++;
+  const box = document.createElement('div'); box.className = 'box'; box.style.width = width + 'px';
+  const el = document.createElement('weather-fusion-card');
+  try {
+    el.setConfig(Object.assign({ entity: 'weather.t' }, cfg)); box.appendChild(el); document.getElementById('w').appendChild(box);
+    el.hass = mkHass(cond, lang, variant);
+    el._render();
+    const html = el.shadowRoot.innerHTML.replace(/<style>[\s\S]*?<\/style>/, '');
+    const text = el.shadowRoot.textContent.replace(/<style>[\s\S]*?<\/style>/, '');
+    for (const re of BAD) if (re.test(html.replace(/<style[\s\S]*?<\/style>/g, ''))) { problems.push(label + ': Muster ' + re + ' in Ausgabe'); break; }
+    if (variant !== 'unavailable' && !el.shadowRoot.querySelector('.in')) problems.push(label + ': kein .in');
+    if (text.trim().length < 3) problems.push(label + ': leere Ausgabe');
+    if (typeof el.getCardSize === 'function') el.getCardSize();
+  } catch (e) { problems.push(label + ': Exception ' + e.message); }
+}
+// 1) Grundmatrix: Layout x Quelle x Variante x Sprache
+const ALL_ATTRS = WF_ATTRS.slice(), ALL_ROWS = WF_FC_ROWS.slice();
+for (const layout of ['chart', 'compact', 'tiles', 'minimal'])
+  for (const mode of ['station', 'both', 'online'])
+    for (const variant of ['full', 'sparse', 'plain', 'unavailable'])
+      for (const lang of ['de', 'en'])
+        for (const ft of ['hourly', 'daily'])
+          check(`base ${layout}/${mode}/${variant}/${lang}/${ft}`, { layout, source_mode: mode, forecast_type: ft, attributes: ALL_ATTRS, forecast_rows: ALL_ROWS, show_sun_arc: true }, 'cloudy', lang, variant, ft === 'daily' ? 320 : 460);
+// 2) Alle Wetterlagen in allen Layouts, Tag/Nacht ergibt sich aus der Uhrzeit
+for (const layout of ['chart', 'compact', 'tiles', 'minimal'])
+  for (const cond of CONDS.concat(['bogus-condition']))
+    check(`cond ${layout}/${cond}`, { layout }, cond, 'de', 'full', 400);
+// 3) Weitere Matrizen (Designs, Elemente …) hängt die Karte selbst an
+// 3a) Pakete x Hell/Dunkel x Layout x Animation
+for (const pack of WF_PACK_IDS) for (const scheme of ['auto', 'light', 'dark']) for (const layout of ['chart', 'compact', 'tiles', 'minimal'])
+  for (const animations of ['off', 'lively']) for (const cond of ['sunny', 'rainy', 'lightning-rainy'])
+    check(`pack ${pack}/${scheme}/${layout}/${animations}/${cond}`, { pack, scheme, layout, animations, sun_bg: true, clouds: true }, cond, 'de', 'full', 400);
+// 3b) Überschreibungen von Wolken-/Sonnenmuster und Stil
+for (const cloud_style of ['auto', ...WF_CLOUD_STYLES]) for (const sun_style of ['auto', ...WF_SUN_STYLES]) for (const icon_design of ['auto', ...WF_ICON_DESIGNS])
+  check(`style ${cloud_style}/${sun_style}/${icon_design}`, { cloud_style, sun_style, icon_design, background: 'sky' }, 'partlycloudy', 'en', 'full', 400);
+// 3c) Einzelne Elemente: jedes Element mit „allen“ Eigenschaften und ausgeblendet, in allen Layouts
+const EL_IDS = Object.keys(WF_ELEMENTS).concat(WF_ATTRS.map((k) => 'val:' + k));
+const ALLP = { size: 1.5, font: 'mono', weight: 'bold', color: '#e11d48', align: 'center', caps: true, order: 5, pack: 'line', design: 'outline' };
+for (const layout of ['chart', 'compact', 'tiles', 'minimal']) {
+  for (const id of EL_IDS) {
+    check(`el-all ${layout}/${id}`, { layout, attributes: ALL_ATTRS, forecast_rows: ALL_ROWS, elements: { [id]: ALLP } }, 'rainy', 'de', 'full', 420);
+    check(`el-hide ${layout}/${id}`, { layout, attributes: ALL_ATTRS, forecast_rows: ALL_ROWS, elements: { [id]: { show: false } } }, 'rainy', 'en', 'full', 420);
+  }
+}
+// 3d) Ungültige / bösartige Element-Einstellungen dürfen nichts kaputt machen
+const EVIL = [null, 'x', 5, [], [1, 2], { temp: null }, { temp: 'x' }, { nope: { show: false } }, { 'val:nope': { size: 2 } },
+  { temp: { size: 'abc', font: 'evil', weight: 'x', align: 'up', color: 'red;}<\/style><scr' + 'ipt>window.__pwn=1<\/scr' + 'ipt>', order: 'x', pack: 5 } },
+  { temp: { color: 'url(javascript:alert(1))' } }, { temp: { color: 'expression(alert(1))' } }, { temp: { size: 99999, order: -4 } }];
+for (const [i, elements] of EVIL.entries()) {
+  check(`evil ${i}`, { elements }, 'rainy', 'de', 'full', 400);
+  const el = document.querySelector('.box:last-child weather-fusion-card');
+  if (el && el.shadowRoot) {
+    if (el.shadowRoot.querySelectorAll('style').length !== 1) problems.push(`evil ${i}: zusätzliches style-Element`);
+    if (el.shadowRoot.querySelector('script')) problems.push(`evil ${i}: script im Shadow-DOM`);
+    const css = el.shadowRoot.querySelector('style').textContent;
+    if (/javascript:|expression\(|<\/style|<script/i.test(css)) problems.push(`evil ${i}: gefährlicher Text im CSS`);
+  }
+}
+if (window.__pwn) problems.push('Skript wurde ausgeführt!');
+// 3e) Editor: Beschriftungen vollständig, Formular konsistent
+if (!customElements.get('ha-form')) customElements.define('ha-form', class extends HTMLElement {});
+const RAW = /^[a-z]+_[a-z0-9_:]+$/;
+function walk(ed, label, schema, lang) {
+  for (const f of schema) {
+    if (f.type === 'expandable') { const t = (WF_TXT[lang][f.title] ? f.title : null); if (RAW.test(f.title)) problems.push(`${label}/${lang}: Abschnitt ohne Text ${f.title}`); walk(ed, label, f.schema, lang); continue; }
+    if (f.type === 'grid') { walk(ed, label, f.schema, lang); continue; }
+    if (f.name) { const l = ed._label(f); if (!l || RAW.test(l)) problems.push(`${label}/${lang}: Feld ohne Beschriftung ${f.name}`); }
+    const opts = f.selector && f.selector.select && f.selector.select.options;
+    if (opts) for (const o of opts) if (!o.label || RAW.test(o.label)) problems.push(`${label}/${lang}: Option ohne Text ${f.name}=${o.value} (${o.label})`);
+  }
+}
+for (const lang of ['de', 'en']) {
+  const ed = new WeatherFusionCardEditor();
+  ed._hass = { locale: { language: lang } };
+  ed.setConfig({ entity: 'weather.t', elements: { temp: { size: 1.2 } } });
+  walk(ed, 'editor-main', ed._form.schema, lang);
+  for (const id of EL_IDS) {
+    ed._elSel = id; ed._update();
+    walk(ed, 'editor-el ' + id, ed._elForm.schema, lang);
+    const o = ed._elOptions().find((x) => x.value === id);
+    if (!o || RAW.test(o.label)) problems.push(`editor/${lang}: Elementname fehlt für ${id}`);
+  }
+  // Änderungen ins Konfig-Objekt schreiben
+  let got = null; ed.addEventListener('config-changed', (e) => { got = e.detail.config; });
+  ed._elSel = 'temp';
+  ed._elChanged({ element: 'temp', show: true, size: 1.4, font: 'serif', weight: 'bold', color: '#112233', align: 'default', caps: false, pack: 'default', design: 'default', order: 0, reset: false });
+  if (!got || !got.elements || got.elements.temp.size !== 1.4 || got.elements.temp.font !== 'serif' || 'align' in got.elements.temp) problems.push(`editor/${lang}: Element-Änderung falsch ${JSON.stringify(got)}`);
+  if (got && ('pack' in got || 'scheme' in got)) problems.push(`editor/${lang}: Standardwerte gespeichert ${JSON.stringify(got)}`);
+  ed.setConfig(got);
+  ed._elChanged({ element: 'temp', reset: true });
+  if (!got || (got.elements && got.elements.temp)) problems.push(`editor/${lang}: Zurücksetzen wirkt nicht ${JSON.stringify(got)}`);
+}
+// 4) Breiten
+for (const w of [220, 300, 380, 520, 900]) for (const layout of ['chart', 'compact', 'tiles', 'minimal']) check(`width ${w}/${layout}`, { layout, attributes: ALL_ATTRS, forecast_rows: ALL_ROWS }, 'rainy', 'de', 'full', w);
+// 5) Texte vollständig?
+const de = Object.keys(WF_TXT.de), en = Object.keys(WF_TXT.en);
+de.filter((k) => !en.includes(k)).forEach((k) => problems.push('Text nur in de: ' + k));
+en.filter((k) => !de.includes(k)).forEach((k) => problems.push('Text nur in en: ' + k));
+setTimeout(() => {
+  document.getElementById('result').textContent = JSON.stringify({ checked: count, problems: problems.slice(0, 40), nproblems: problems.length, errors: window.__errors.slice(0, 20), nerrors: window.__errors.length });
+  document.title = 'done';
+}, 600);
+</script></body></html>

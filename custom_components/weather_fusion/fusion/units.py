@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 MS_TO_KMH = 3.6
 MPH_TO_KMH = 1.609344
@@ -144,3 +144,73 @@ def clear_sky_ghi(elevation_deg: float) -> float:
         return 0.0
     cz = math.sin(math.radians(elevation_deg))
     return 1098.0 * cz * math.exp(-0.057 / cz)
+
+
+def clear_sky_uvi(elevation_deg: float) -> float:
+    """UV-Index bei wolkenlosem Himmel, mittlere Ozonschicht (~300 DU).
+
+    Näherung UVI ≈ 12,5 · sin(h)^2,42 (Allaart et al. 2004). Nur als
+    Notbehelf gedacht, wenn kein Anbieter einen UV-Wert liefert.
+    """
+    if elevation_deg <= 0:
+        return 0.0
+    return 12.5 * math.sin(math.radians(elevation_deg)) ** 2.42
+
+
+def cloud_factor(cloud_pct: float | None) -> float:
+    """Strahlungsfaktor durch Bewölkung (Kasten-Czeplak); 1 = wolkenlos."""
+    if cloud_pct is None:
+        return 1.0
+    return 1.0 - 0.75 * (max(0.0, min(100.0, cloud_pct)) / 100.0) ** 3.4
+
+
+def sun_times(lat: float, lon: float, day, tz) -> tuple[datetime | None, datetime | None]:
+    """Sonnenaufgang/-untergang (UTC) für ein lokales Datum, NOAA-Näherung.
+
+    Rückgabe (None, None) bei Polartag/Polarnacht. Genauigkeit etwa ±1–2 min.
+    """
+    noon_local = datetime(day.year, day.month, day.day, 12, 0, tzinfo=tz)
+    t0 = to_utc(noon_local)
+    doy = t0.timetuple().tm_yday
+    g = 2 * math.pi / 365.0 * (doy - 1)
+    eqtime = 229.18 * (
+        0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+        - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g)
+    )
+    decl = (
+        0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
+        - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+        - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g)
+    )
+    lat_r = math.radians(lat)
+    cos_h = (math.cos(math.radians(90.833)) - math.sin(lat_r) * math.sin(decl)) / (
+        math.cos(lat_r) * math.cos(decl)
+    )
+    if cos_h > 1.0 or cos_h < -1.0:
+        return None, None
+    ha = math.degrees(math.acos(cos_h))
+    utc_midnight = datetime(t0.year, t0.month, t0.day, tzinfo=timezone.utc)
+    noon = utc_midnight + timedelta(minutes=720.0 - 4.0 * lon - eqtime)  # Sonnenhöchststand (UTC)
+    while noon - t0 > timedelta(hours=12):  # auf den Tag des lokalen Mittags schieben
+        noon -= timedelta(days=1)
+    while t0 - noon > timedelta(hours=12):
+        noon += timedelta(days=1)
+    return noon - timedelta(minutes=4.0 * ha), noon + timedelta(minutes=4.0 * ha)
+
+
+_NEW_MOON = datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)
+_SYNODIC = 29.530588853
+MOON_NAMES = (
+    "new_moon", "waxing_crescent", "first_quarter", "waxing_gibbous",
+    "full_moon", "waning_gibbous", "last_quarter", "waning_crescent",
+)
+
+
+def moon_phase(t: datetime) -> tuple[float, str]:
+    """Mondphase als Anteil des Zyklus (0 = Neumond, 0,5 = Vollmond) und Name.
+
+    Einfaches Mittelwert-Modell, Abweichung zur echten Phase bis etwa einen halben Tag.
+    """
+    days = (to_utc(t) - _NEW_MOON).total_seconds() / 86400.0
+    frac = (days % _SYNODIC) / _SYNODIC
+    return frac, MOON_NAMES[int((frac * 8) + 0.5) % 8]

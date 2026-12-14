@@ -420,3 +420,21 @@ def test_no_nan_in_output():
     for h in res.hourly:
         for v in (h.temperature, h.humidity, h.pressure, h.wind_speed, h.precipitation, h.radiation):
             assert v is None or math.isfinite(v)
+
+
+# ------------------------------------------------ „Regen erkannt“-Schalter (0.3.0)
+def test_rain_detected_switch_sets_condition():
+    provs = [prov("a", precip=0.0), prov("b", precip=0.0)]
+    (res, _), _ = run(provs, station(rain_detected=1.0))
+    assert res.current["condition"] == "rainy" and res.current_source["condition"] == "station"
+    assert res.hourly[0].precip_prob is not None and res.hourly[0].precip_prob > 90
+    (res_s, _), _ = run(provs, station(rain_detected=1.0, temperature=-1.0))
+    assert res_s.current["condition"] == "snowy"
+    # Schalter „aus“ behauptet nichts: Prognose bleibt maßgeblich (keine Dämpfung wie bei Rate 0)
+    wet = [prov("a", precip=2.0), prov("b", precip=2.0)]
+    (res_off, _), _ = run(wet, station(rain_detected=0.0))
+    assert res_off.hourly[0].precipitation == pytest.approx(2.0, abs=0.2)
+    assert res_off.current_source["condition"] == "forecast"
+    # Rate hat Vorrang vor dem Schalter
+    (res_rate, _), _ = run(provs, station(rain_rate=5.0, rain_detected=1.0))
+    assert res_rate.current["condition"] == "pouring"

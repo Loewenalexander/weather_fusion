@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from dataclasses import replace
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
@@ -40,10 +41,14 @@ from .units import (
     circ_interp,
     circ_mean,
     clear_sky_ghi,
+    clear_sky_uvi,
+    cloud_factor,
     dew_point,
     floor_hour,
     is_day,
+    moon_phase,
     sun_elevation,
+    sun_times,
     to_utc,
 )
 
@@ -216,7 +221,7 @@ def fuse_hourly(
             if var == "temperature" and len(vals) >= 2:
                 fh.spread_temperature = statistics.pstdev(vals.values())
         ov = weights.get("overall", {})
-        for var in ("precipitation", "precip_prob", "radiation"):
+        for var in ("precipitation", "precip_prob", "radiation", "uv_index", "visibility"):
             items = [
                 (getattr(bts[p.name][g], var), ov.get(p.name, 1.0))
                 for p in provs
@@ -238,6 +243,11 @@ def fuse_hourly(
         fh.n_sources = len(used)
         if fh.radiation is None:
             fh.radiation = estimate_ghi(params.latitude, params.longitude, g + HOUR / 2, fh.cloud_cover)
+        if fh.uv_index is None and fh.cloud_cover is not None:
+            # Kein Anbieter liefert UV: aus Sonnenstand und Bewölkung schätzen (gekennzeichnet)
+            elev = sun_elevation(params.latitude, params.longitude, g + HOUR / 2)
+            fh.uv_index = clear_sky_uvi(elev) * cloud_factor(fh.cloud_cover)
+            fh.uv_estimated = True
         out.append(fh)
     return out
 
@@ -346,6 +356,8 @@ def correct_hours(
     now: datetime,
     rain_rate: float | None,
     radiation_ratio: float | None,
+    uv_ratio: float | None = None,
+    wet_now: bool = False,
 ) -> None:
     tau = {
         "temperature": params.tau_temperature_h,
@@ -391,12 +403,19 @@ def correct_hours(
                             h.precip_prob = 100.0 * w
                     else:
                         h.precipitation *= 0.3 + 0.7 * (1.0 - math.exp(-lead_p / 1.5))
+                if wet_now and (rain_rate is None or rain_rate < 0.1) and h.time + HOUR > now:
+                    # „Regen erkannt“ ohne Menge: nur die Wahrscheinlichkeit der aktuellen Stunde anheben
+                    w = math.exp(-lead_p / 1.5)
+                    h.precip_prob = max(h.precip_prob or 0.0, 100.0 * w)
             h.precipitation = max(0.0, h.precipitation)
 
         # Strahlung (PV)
         if h.radiation is not None and radiation_ratio is not None and not ended:
             r = 1.0 + (radiation_ratio - 1.0) * math.exp(-lead_eff / 3.0)
             h.radiation = max(0.0, h.radiation * r)
+        if h.uv_index is not None and uv_ratio is not None and not ended:
+            r = 1.0 + (uv_ratio - 1.0) * math.exp(-lead_eff / 3.0)
+            h.uv_index = max(0.0, h.uv_index * r)
 
         # Zustand an korrigierten Niederschlag angleichen
         if h.precipitation is not None:
@@ -410,6 +429,14 @@ def correct_hours(
                 h.precip_prob is not None and h.precip_prob >= 60
             ):
                 h.condition = "cloudy" if (h.cloud_cover or 100.0) >= 60 else "partlycloudy"
+
+
+def derive_hours(hours: list[FusedHour]) -> None:
+    """Taupunkt und gefühlte Temperatur aus den (korrigierten) Werten ableiten."""
+    for h in hours:
+        if h.temperature is not None and h.humidity is not None:
+            h.dew_point = dew_point(h.temperature, h.humidity)
+            h.apparent_temperature = apparent_temperature(h.temperature, h.humidity, h.wind_speed or 0.0)
 
 
 # --------------------------------------------------------------------------
@@ -435,6 +462,10 @@ def current_condition(
         if t is not None and t <= 0.5:
             return "snowy", "station"
         return ("pouring" if rr >= 4.0 else "rainy"), "station"
+    if station_ok.get("rain_detected", 0.0) >= 0.5:
+        # „Regen erkannt“-Schalter ohne Menge: leichter Regen bzw. Schnee
+        t = station_ok.get("temperature")
+        return ("snowy" if (t is not None and t <= 0.5) else "rainy"), "station"
     elev = sun_elevation(params.latitude, params.longitude, now)
     rad = station_ok.get("radiation")
     if rad is not None and elev >= 10.0:
@@ -486,6 +517,9 @@ def aggregate_daily(
             cond = max(set(conds), key=conds.count) if conds else None
         mid = datetime.combine(d, datetime.min.time(), tzinfo=tz)
         rad_sum = [h.radiation for h in hs if h.radiation is not None]
+        uvs = [h.uv_index for h in hs if h.uv_index is not None]
+        feels = [h.apparent_temperature for h in hs if h.apparent_temperature is not None]
+        dews = [h.dew_point for h in hs if h.dew_point is not None]
         out.append(
             {
                 "datetime": to_utc(mid).isoformat(),
@@ -502,6 +536,9 @@ def aggregate_daily(
                 "cloud_cover": (sum(clouds) / len(clouds)) if clouds else None,
                 "condition": "sunny" if cond == "clear-night" else cond,
                 "ghi_kwh_m2": (sum(rad_sum) / 1000.0) if rad_sum else None,
+                "uv_index": max(uvs) if uvs else None,
+                "apparent_temperature": max(feels) if feels else None,
+                "dew_point": (sum(dews) / len(dews)) if dews else None,
             }
         )
     return out
@@ -571,7 +608,16 @@ def run_fusion(
     cur_slot = next((h for h in hours if h.time == floor_hour(now)), None)
     if "radiation" in st and cur_slot and cur_slot.radiation and elev >= 8.0 and cur_slot.radiation >= 80.0:
         rad_ratio = max(0.2, min(2.0, st["radiation"] / cur_slot.radiation))
-    correct_hours(hours, deltas, state, params, now, st.get("rain_rate"), rad_ratio)
+    uv_ratio = None
+    if "uv_index" in st and cur_slot and cur_slot.uv_index and elev >= 8.0 and cur_slot.uv_index >= 0.5:
+        uv_ratio = max(0.2, min(2.0, st["uv_index"] / cur_slot.uv_index))
+    elif rad_ratio is not None:
+        uv_ratio = rad_ratio  # UV folgt grob der Globalstrahlung (Bewölkung)
+    online_hours = [replace(h) for h in hours]  # reine Online-Prognose, ohne Stationsabgleich
+    correct_hours(hours, deltas, state, params, now, st.get("rain_rate"), rad_ratio, uv_ratio,
+                  wet_now=st.get("rain_detected", 0.0) >= 0.5)
+    derive_hours(hours)
+    derive_hours(online_hours)
 
     # 5. Aktuelle Werte: Station wenn plausibel, sonst Prognose
     current: dict[str, Any] = {}
@@ -588,6 +634,21 @@ def run_fusion(
         current["apparent_temperature"] = apparent_temperature(
             current["temperature"], current["humidity"], current.get("wind_speed", 0.0)
         )
+    if "dew_point" in current:
+        both_station = source.get("temperature") == "station" and source.get("humidity") == "station"
+        source["dew_point"] = source["apparent_temperature"] = "station" if both_station else "forecast"
+    if "uv_index" in st:
+        current["uv_index"], source["uv_index"] = st["uv_index"], "station"
+    else:
+        uvv = _interp_hours(hours, "uv_index", now)
+        if uvv is not None:
+            current["uv_index"] = uvv
+            source["uv_index"] = "estimate" if (cur_slot and cur_slot.uv_estimated) else "forecast"
+    vis = _interp_hours(hours, "visibility", now)
+    if vis is not None:
+        current["visibility"], source["visibility"] = vis, "forecast"
+    if "rain_24h" in st:
+        current["rain_24h"], source["rain_24h"] = st["rain_24h"], "station"
     cond, csrc = current_condition(st, cur_slot, params, now)
     if cond:
         current["condition"], source["condition"] = cond, csrc
@@ -599,12 +660,36 @@ def run_fusion(
         current["radiation"], source["radiation"] = cur_slot.radiation, "forecast"
 
     # Tag/Nacht auf stündlichen Zuständen
-    for h in hours:
+    for h in (*hours, *online_hours):
         h.condition = condition_for_time(h.condition, params.latitude, params.longitude, h.time + HOUR / 2)
 
     # Ausgabe: ab aktueller Stunde
     out_hours = [h for h in hours if h.time >= floor_hour(now)]
     daily = aggregate_daily(hours, tz, params, now)
+    out_online = [h for h in online_hours if h.time >= floor_hour(now)]
+    online_daily = aggregate_daily(online_hours, tz, params, now)
+    online_current: dict[str, Any] = {}
+    for var in (*BIAS_VARS, "wind_gust", "wind_bearing", "cloud_cover", "uv_index", "visibility", "dew_point", "apparent_temperature"):
+        v = _interp_hours(online_hours, var, now)
+        if v is not None:
+            online_current[var] = v
+    on_slot = next((h for h in online_hours if h.time == floor_hour(now)), None)
+    if on_slot is not None:
+        if on_slot.condition:
+            online_current["condition"] = condition_for_time(on_slot.condition, params.latitude, params.longitude, now)
+        if on_slot.radiation is not None:
+            online_current["radiation"] = on_slot.radiation
+
+    # Astronomie (lokaler Tag)
+    local_day = now.astimezone(tz).date()
+    rise, sset = sun_times(params.latitude, params.longitude, local_day, tz)
+    mphase, mname = moon_phase(now)
+    astro = {
+        "sunrise": rise, "sunset": sset,
+        "daylight_h": None if rise is None else (sset - rise).total_seconds() / 3600.0,
+        "moon_phase": mphase, "moon_name": mname,
+        "sun_elevation": sun_elevation(params.latitude, params.longitude, now),
+    }
 
     # 6. Qualität
     n_ok = sum(1 for v in CORE_STATION_VARS if chk.flags.get(v) == "ok")
@@ -632,5 +717,10 @@ def run_fusion(
         quality=quality,
         rain_ratio=state.rain_ratio,
         pressure_mode=mode or state.pressure_mode,
+        online_hourly=out_online,
+        online_current=online_current,
+        online_daily=online_daily,
+        station_now=dict(st),
+        astro=astro,
     )
     return result, prev_ok

@@ -37,9 +37,11 @@
           "rain_rate": "Rain rate (mm/h)",
           "rain_total": "Rain counter (cumulative, mm)",
           "rain_24h": "Rain last 24 h (mm, optional)",
+          "rain_detected": "Rain detected (switch, on/off)",
           "radiation": "Solar radiation (W/m²)",
           "illuminance": "Illuminance (lx)",
-          "pressure_mode": "Pressure reference"
+          "pressure_mode": "Pressure reference",
+          "uv_index": "UV index"
         }
       }
     },
@@ -59,10 +61,7 @@
           "providers": "Providers & weighting",
           "station": "Weather station (sensors)",
           "tuning": "Correction tuning",
-          "plausibility": "Plausibility limits",
-          "general": "Location & elevation",
-          "display": "Forecast & update rate",
-          "maintenance": "Reset"
+          "plausibility": "Plausibility limits"
         }
       },
       "providers": {
@@ -90,15 +89,18 @@
           "rain_rate": "Rain rate (mm/h)",
           "rain_total": "Rain counter (cumulative, mm)",
           "rain_24h": "Rain last 24 h (mm, optional)",
+          "rain_detected": "Rain detected (switch, on/off)",
           "radiation": "Solar radiation (W/m²)",
           "illuminance": "Illuminance (lx)",
-          "pressure_mode": "Pressure reference"
+          "pressure_mode": "Pressure reference",
+          "uv_index": "UV index"
         }
       },
       "tuning": {
         "title": "Correction tuning",
         "description": "Decay time: how long the current difference between station and forecast carries into the future.",
         "data": {
+          "elevation": "Station elevation (m)",
           "rain_correction": "Rain correction (nowcast and 24 h match)",
           "tau_temperature_h": "Decay time temperature (h)",
           "tau_humidity_h": "Decay time humidity (h)",
@@ -116,41 +118,11 @@
           "max_age_temperature_min": "Temperature/humidity/pressure stale after (min)",
           "max_age_wind_min": "Wind stale after (min)"
         }
-      },
-      "general": {
-        "title": "Location & elevation",
-        "description": "Location of the station for the provider forecasts. Elevation is needed for pressure matching.",
-        "data": {
-          "location": "Location",
-          "elevation": "Station elevation (m)"
-        }
-      },
-      "display": {
-        "title": "Forecast & update rate",
-        "data": {
-          "forecast_hours": "Length of the hourly forecast (hours)",
-          "update_minutes": "Recalculate every (minutes)"
-        },
-        "data_description": {
-          "update_minutes": "It also recalculates immediately when a station value changes."
-        }
-      },
-      "maintenance": {
-        "title": "Reset",
-        "description": "Choose what to reset and confirm with the switch.",
-        "data": {
-          "action": "Action",
-          "confirm": "Yes, really do it"
-        }
       }
     },
     "error": {
       "no_provider": "Please choose at least one provider.",
       "contact_required": "MET Norway requires contact details."
-    },
-    "abort": {
-      "learning_reset": "Learned state was reset and recalculated.",
-      "not_confirmed": "Nothing changed, confirmation was missing."
     }
   },
   "selector": {
@@ -182,12 +154,6 @@
         "hourly": "Hourly",
         "daily": "Daily"
       }
-    },
-    "maintenance_action": {
-      "options": {
-        "reset_learning": "Reset learned deviations",
-        "reset_tuning": "Reset fine-tuning and plausibility limits to defaults"
-      }
     }
   },
   "entity": {
@@ -201,6 +167,9 @@
           "station_only": "Station only (providers missing)",
           "unavailable": "No data"
         }
+      },
+      "station_inputs": {
+        "name": "Station inputs"
       },
       "best_provider": {
         "name": "Best provider"
@@ -240,6 +209,29 @@
       },
       "irradiation_tomorrow": {
         "name": "Irradiation tomorrow"
+      },
+      "uv_index": {
+        "name": "UV index"
+      },
+      "dew_point": {
+        "name": "Dew point"
+      },
+      "apparent_temperature": {
+        "name": "Feels-like temperature"
+      },
+      "visibility": {
+        "name": "Visibility"
+      },
+      "sunrise": {
+        "name": "Sunrise"
+      },
+      "sunset": {
+        "name": "Sunset"
+      }
+    },
+    "weather": {
+      "online": {
+        "name": "Online forecast"
       }
     }
   },

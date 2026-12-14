@@ -25,8 +25,6 @@ CONF_DEV_PRESSURE = "dev_pressure"
 CONF_DEV_HUMIDITY = "dev_humidity"
 CONF_MAX_AGE_TEMP = "max_age_temperature_min"
 CONF_MAX_AGE_WIND = "max_age_wind_min"
-CONF_FORECAST_HOURS = "forecast_hours"  # Länge der stündlichen Vorhersage
-CONF_UPDATE_MINUTES = "update_minutes"  # Neuberechnung (Minuten)
 
 PROVIDER_OPEN_METEO = "open_meteo"
 PROVIDER_OPEN_METEO_ICON = "open_meteo_icon"
@@ -44,8 +42,6 @@ BUILTIN_PROVIDERS = (
 )
 
 DEFAULT_INTERVAL = 60
-DEFAULT_FORECAST_HOURS = 96
-DEFAULT_UPDATE_MINUTES = 5
 MIN_INTERVAL = 15
 UPDATE_SECONDS = 300
 REFRESH_COOLDOWN = 60.0

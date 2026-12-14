@@ -132,3 +132,39 @@ async def test_brightsky_and_errors(hass, aioclient_mock: AiohttpClientMocker):
     aioclient_mock.get(re.compile(r"https://api\.brightsky\.dev/weather.*"), json={"weather": []})
     with pytest.raises(api.ProviderError):
         await api.fetch_brightsky(session, 50.83, 9.79, date(2026, 11, 27))
+
+
+# --------------------------------------------------- Regenrate aus dem Zähler (0.2.1)
+def test_recent_rate_from_counter():
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 13, 22, 0, tzinfo=timezone.utc)
+    # noch kein ausreichend alter Messpunkt -> unbekannt
+    assert rain.recent_rate([], now, 10.0) is None
+    assert rain.recent_rate([(now - timedelta(minutes=3), 10.0)], now, 10.4) is None
+    # 0,4 mm in 20 min -> 1,2 mm/h
+    hist = [(now - timedelta(minutes=20), 10.0)]
+    assert rain.recent_rate(hist, now, 10.4) == pytest.approx(1.2, abs=0.01)
+    # ein Kippschritt (0,2 mm) in 10 min wird nicht überschätzt (Spanne mind. 20 min)
+    hist = [(now - timedelta(minutes=10), 10.0)]
+    assert rain.recent_rate(hist, now, 10.2) == pytest.approx(0.6, abs=0.01)
+    # Zähler unverändert / Rauschen -> 0
+    assert rain.recent_rate([(now - timedelta(minutes=25), 10.0)], now, 10.0) == 0.0
+    assert rain.recent_rate([(now - timedelta(minutes=25), 10.0)], now, 10.02) == 0.0
+    # zu alte Messpunkte (> 40 min) zählen nicht
+    assert rain.recent_rate([(now - timedelta(minutes=90), 10.0)], now, 12.0) is None
+    # der älteste Punkt im Fenster ist die Basis
+    hist = [(now - timedelta(minutes=35), 10.0), (now - timedelta(minutes=15), 10.3)]
+    assert rain.recent_rate(hist, now, 10.6) == pytest.approx(0.6 / (35 / 60), abs=0.01)
+
+
+def test_binary_rain_sensor_is_discovered():
+    d = "dev1"
+    infos = [
+        EntityInfo("sensor.ws_temperature", "temperature", "°C", "Temperature", device_id=d),
+        EntityInfo("sensor.ws_humidity", "humidity", "%", "Humidity", device_id=d),
+        EntityInfo("binary_sensor.ws_rain_detected", None, None, "Regen erkannt", device_id=d),
+        EntityInfo("binary_sensor.flur_wasser", "moisture", None, "Wasserleck Flur", device_id="x"),
+    ]
+    m = guess_mapping(infos)
+    assert m["rain_detected"] == "binary_sensor.ws_rain_detected"
+    assert "binary_sensor.flur_wasser" not in m.values()  # Leckagemelder ohne Regen-Bezug

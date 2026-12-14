@@ -9,6 +9,7 @@ from .models import HourPoint, ProviderForecast
 _FIELDS = (
     "temperature", "humidity", "pressure", "wind_speed", "wind_gust", "wind_bearing",
     "cloud_cover", "precipitation", "precip_prob", "radiation", "condition",
+    "uv_index", "visibility",  # neu ab 0.2.0 – ältere Speicherstände haben kürzere Zeilen
 )
 
 

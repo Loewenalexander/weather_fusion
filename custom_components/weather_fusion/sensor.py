@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfLength
+from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfLength, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -161,6 +161,53 @@ SENSORS: tuple[FusionSensorDescription, ...] = (
         suggested_display_precision=2,
         value_fn=lambda d: _ghi_day(d, 1),
     ),
+    FusionSensorDescription(
+        key="uv_index",
+        translation_key="uv_index",
+        native_unit_of_measurement="UV index",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda d: None if d.current.get("uv_index") is None else round(d.current["uv_index"], 1),
+    ),
+    FusionSensorDescription(
+        key="dew_point",
+        translation_key="dew_point",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda d: None if d.current.get("dew_point") is None else round(d.current["dew_point"], 1),
+    ),
+    FusionSensorDescription(
+        key="apparent_temperature",
+        translation_key="apparent_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda d: None if d.current.get("apparent_temperature") is None else round(d.current["apparent_temperature"], 1),
+    ),
+    FusionSensorDescription(
+        key="visibility",
+        translation_key="visibility",
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda d: None if d.current.get("visibility") is None else round(d.current["visibility"], 1),
+    ),
+    FusionSensorDescription(
+        key="sunrise",
+        translation_key="sunrise",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda d: (d.astro or {}).get("sunrise"),
+    ),
+    FusionSensorDescription(
+        key="sunset",
+        translation_key="sunset",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda d: (d.astro or {}).get("sunset"),
+    ),
 )
 
 
@@ -168,7 +215,60 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     coordinator: WeatherFusionCoordinator = entry.runtime_data
-    async_add_entities(FusionSensor(coordinator, entry, d) for d in SENSORS)
+    async_add_entities([*(FusionSensor(coordinator, entry, d) for d in SENSORS), StationInputsSensor(coordinator, entry)])
+
+
+def station_inputs(coordinator: WeatherFusionCoordinator) -> dict[str, dict[str, Any]]:
+    """Welche Station-Sensoren sind zugeordnet, was liefern sie und was hat die Fusion daraus gemacht?"""
+    d = coordinator.data
+    flags = d.station_flags if d else {}
+    used = d.station_now if d else {}
+    out: dict[str, dict[str, Any]] = {}
+    for var, eid in coordinator.station_entities.items():
+        st = coordinator.hass.states.get(eid)
+        used_v = used.get(var)
+        out[var] = {
+            "entity": eid,
+            "state": st.state if st else "nicht vorhanden",
+            "unit": st.attributes.get("unit_of_measurement") if st else None,
+            "status": flags.get(var, "-"),
+            "used": None if used_v is None else round(used_v, 2),
+        }
+    if d and "rain_rate" in used and "rain_rate" not in out:
+        out["rain_rate"] = {"entity": "(aus Regenzähler abgeleitet)", "state": None, "unit": "mm/h", "status": "derived", "used": round(used["rain_rate"], 2)}
+    return out
+
+
+class StationInputsSensor(CoordinatorEntity[WeatherFusionCoordinator], SensorEntity):
+    """Diagnose: zeigt, welche Stationswerte ankommen (hilft bei „warum zeigt es Regen/Wind nicht?“)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "station_inputs"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"inputs"})
+
+    def __init__(self, coordinator: WeatherFusionCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_station_inputs"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def native_value(self) -> str | None:
+        if not self.coordinator.data:
+            return None
+        inp = station_inputs(self.coordinator)
+        return f"{sum(1 for v in inp.values() if v['status'] in ('ok', 'derived'))}/{len(inp)}"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        d = self.coordinator.data
+        if not d:
+            return None
+        return {
+            "inputs": station_inputs(self.coordinator),
+            "condition_source": d.current_source.get("condition"),
+            "condition": d.current.get("condition"),
+        }
 
 
 class FusionSensor(CoordinatorEntity[WeatherFusionCoordinator], SensorEntity):

@@ -14,6 +14,7 @@ from .models import HourPoint
 from .units import (
     MS_TO_KMH,
     circ_interp,
+    cloud_factor,
     precip_to_mm,
     pressure_to_hpa,
     temp_to_c,
@@ -24,9 +25,9 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_HOURLY = (
     "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,"
     "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,"
-    "weather_code,shortwave_radiation"
+    "weather_code,shortwave_radiation,uv_index,visibility"
 )
-METNO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+METNO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"  # "complete" enthält den UV-Index
 BRIGHTSKY_URL = "https://api.brightsky.dev/weather"
 
 # Open-Meteo-Modelle je Anbieter-Schlüssel (None = best_match)
@@ -133,6 +134,8 @@ def parse_open_meteo(data: dict[str, Any]) -> list[HourPoint]:
     wc = col("weather_code")
     pp = col("precipitation_probability")
     precip, gust, rad = shifted("precipitation"), shifted("wind_gusts_10m"), shifted("shortwave_radiation")
+    uvi = shifted("uv_index")  # Mittel der vorangegangenen Stunde -> auf Stundenbeginn legen
+    vis = [_f(x) for x in col("visibility")]  # Meter, Momentanwert
     out: list[HourPoint] = []
     for i, ts in enumerate(times):
         try:
@@ -148,6 +151,8 @@ def parse_open_meteo(data: dict[str, Any]) -> list[HourPoint]:
                 cloud_cover=_f(cc[i]), precipitation=precip[i], precip_prob=_f(pp[i]),
                 radiation=rad[i],
                 condition=WMO_TO_HA.get(int(code)) if code is not None else None,
+                uv_index=uvi[i],
+                visibility=None if vis[i] is None else vis[i] / 1000.0,
             )
         )
     return out
@@ -155,7 +160,7 @@ def parse_open_meteo(data: dict[str, Any]) -> list[HourPoint]:
 
 # ------------------------------------------------------------------- Met.no
 def parse_metno(data: dict[str, Any]) -> list[HourPoint]:
-    """MET Norway locationforecast 2.0 (compact).
+    """MET Norway locationforecast 2.0 (complete; compact funktioniert ebenfalls, liefert aber keinen UV).
 
     Bis ca. 60 h liegen stündliche Werte mit `next_1_hours` vor, danach
     6-Stunden-Schritte (`next_6_hours`). Letztere werden auf Stunden
@@ -183,6 +188,8 @@ def parse_metno(data: dict[str, Any]) -> list[HourPoint]:
                 "wd": _f(det.get("wind_from_direction")),
                 "cc": _f(det.get("cloud_area_fraction")),
                 "gust": _f(det.get("wind_speed_of_gust")),
+                "uvc": _f(det.get("ultraviolet_index_clear_sky")),
+                "fog": _f(det.get("fog_area_fraction")),
                 "precip": _f(nd.get("precipitation_amount")),
                 "pprob": _f(nd.get("probability_of_precipitation")),
                 "cond": symbol_to_ha(((nxt or {}).get("summary") or {}).get("symbol_code")),
@@ -208,6 +215,11 @@ def parse_metno(data: dict[str, Any]) -> list[HourPoint]:
                 wd = circ_interp(wd, nxt_row["wd"], f)
             covered = k < r["period"]
             pr = r["precip"]
+            # UV nur an Stunden mit stündlichem Wert: Wolkenfaktor auf den Klarhimmel-Wert.
+            # Bei 6-h-Schritten wäre eine lineare Mischung über die Nacht falsch -> kein Wert.
+            uv = None
+            if k == 0 and r["period"] == 1 and r["uvc"] is not None:
+                uv = r["uvc"] * cloud_factor(r["cc"])
             out.append(
                 HourPoint(
                     time=r["t"] + timedelta(hours=k),
@@ -218,6 +230,7 @@ def parse_metno(data: dict[str, Any]) -> list[HourPoint]:
                     precipitation=(pr / r["period"]) if (pr is not None and covered) else None,
                     precip_prob=r["pprob"] if covered else None,
                     condition=r["cond"] if covered else None,
+                    uv_index=uv,
                 )
             )
     return out
@@ -256,6 +269,7 @@ def parse_brightsky(data: dict[str, Any]) -> list[HourPoint]:
                 precipitation=_f(nr.get("precipitation")) if nxt else None,
                 precip_prob=_f(r.get("precipitation_probability")),
                 condition=BRIGHTSKY_ICON_TO_HA.get(str(r.get("icon") or "")),
+                visibility=None if _f(r.get("visibility")) is None else _f(r.get("visibility")) / 1000.0,
             )
         )
     return out
@@ -297,6 +311,7 @@ def parse_ha_forecast(
                 precipitation=g("precipitation", precip_to_mm, units.get("precipitation")),
                 precip_prob=g("precipitation_probability"),
                 condition=e.get("condition") if isinstance(e.get("condition"), str) else None,
+                uv_index=g("uv_index"),
             )
         )
     return out

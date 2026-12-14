@@ -8,16 +8,8 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    OptionsFlowWithReload,
 )
-
-try:  # lädt die Integration nach dem Speichern selbst neu (HA ab 2025.8)
-    from homeassistant.config_entries import OptionsFlowWithReload as _OptionsBase
-
-    RELOAD_BY_FLOW = True
-except ImportError:  # pragma: no cover - Rückfall für andere HA-Versionen
-    from homeassistant.config_entries import OptionsFlow as _OptionsBase
-
-    RELOAD_BY_FLOW = False
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -45,7 +37,6 @@ from .const import (
     CONF_DEV_PRESSURE,
     CONF_DEV_TEMPERATURE,
     CONF_ELEVATION,
-    CONF_FORECAST_HOURS,
     CONF_INTERVAL,
     CONF_MAX_AGE_TEMP,
     CONF_MAX_AGE_WIND,
@@ -57,12 +48,9 @@ from .const import (
     CONF_TAU_PRESSURE,
     CONF_TAU_TEMPERATURE,
     CONF_TAU_WIND,
-    CONF_UPDATE_MINUTES,
     CONF_WEATHER_ENTITIES,
     CONF_WEIGHTING,
-    DEFAULT_FORECAST_HOURS,
     DEFAULT_INTERVAL,
-    DEFAULT_UPDATE_MINUTES,
     DOMAIN,
     MIN_INTERVAL,
     PROVIDER_BRIGHT_SKY,
@@ -71,17 +59,12 @@ from .const import (
     PROVIDER_OPEN_METEO_ECMWF,
     PROVIDER_OPEN_METEO_ICON,
 )
-from .fusion.models import FusionParams
 from .station_discovery import (
     STATION_VARS,
     EntityInfo,
     candidate_devices,
     guess_mapping,
 )
-
-_D = FusionParams()  # Standardwerte des Rechenkerns (eine Quelle für Formular und Berechnung)
-_TUNING_KEYS = (CONF_RAIN_CORRECTION, CONF_TAU_TEMPERATURE, CONF_TAU_HUMIDITY, CONF_TAU_WIND, CONF_TAU_PRESSURE)
-_PLAUSIBILITY_KEYS = (CONF_DEV_TEMPERATURE, CONF_DEV_HUMIDITY, CONF_DEV_PRESSURE, CONF_MAX_AGE_TEMP, CONF_MAX_AGE_WIND)
 
 DEVICE_NONE = "__none__"
 DEVICE_MANUAL = "__manual__"
@@ -123,6 +106,7 @@ def collect_entity_infos(hass: HomeAssistant) -> tuple[list[EntityInfo], dict[st
                 name=e.name or e.original_name or "",
                 translation_key=e.translation_key,
                 device_id=e.device_id,
+                state_class=(state.attributes.get("state_class") if state else None),
             )
         )
         if e.device_id and e.device_id not in names:
@@ -136,7 +120,8 @@ def _station_schema(suggest: dict[str, str]) -> vol.Schema:
     fields: dict[Any, Any] = {}
     for var in STATION_VARS:
         key = vol.Optional(var, description={"suggested_value": suggest.get(var)})
-        fields[key] = EntitySelector(EntitySelectorConfig(domain="sensor"))
+        domain = ["binary_sensor", "sensor"] if var == "rain_detected" else "sensor"
+        fields[key] = EntitySelector(EntitySelectorConfig(domain=domain))
     fields[vol.Required(CONF_PRESSURE_MODE, default="auto")] = _select(["auto", "absolute", "msl"], "pressure_mode")
     return vol.Schema(fields)
 
@@ -245,7 +230,7 @@ class WeatherFusionConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="station_map", data_schema=_station_schema(self._suggest))
 
 
-class WeatherFusionOptionsFlow(_OptionsBase):
+class WeatherFusionOptionsFlow(OptionsFlowWithReload):
     """Alle Einstellungen später änderbar; speichert und lädt die Integration neu."""
 
     @property
@@ -257,83 +242,8 @@ class WeatherFusionOptionsFlow(_OptionsBase):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init",
-            menu_options=["general", "providers", "station", "display", "tuning", "plausibility", "maintenance"],
+            step_id="init", menu_options=["providers", "station", "tuning", "plausibility"]
         )
-
-    async def async_step_general(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Standort und Höhe der Station."""
-        c = self._conf
-        if user_input is not None:
-            loc = user_input["location"]
-            return self._save(
-                **{
-                    CONF_LATITUDE: float(loc[CONF_LATITUDE]),
-                    CONF_LONGITUDE: float(loc[CONF_LONGITUDE]),
-                    CONF_ELEVATION: float(user_input[CONF_ELEVATION]),
-                }
-            )
-        cfg = self.hass.config
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    "location",
-                    default={
-                        CONF_LATITUDE: c.get(CONF_LATITUDE, cfg.latitude),
-                        CONF_LONGITUDE: c.get(CONF_LONGITUDE, cfg.longitude),
-                    },
-                ): LocationSelector(LocationSelectorConfig(radius=False)),
-                vol.Required(
-                    CONF_ELEVATION, default=float(c.get(CONF_ELEVATION, cfg.elevation or 0))
-                ): _num(-400, 5000, 1, "m"),
-            }
-        )
-        return self.async_show_form(step_id="general", data_schema=schema)
-
-    async def async_step_display(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Umfang der Vorhersage und Rechentakt."""
-        if user_input is not None:
-            return self._save(
-                **{
-                    CONF_FORECAST_HOURS: int(user_input[CONF_FORECAST_HOURS]),
-                    CONF_UPDATE_MINUTES: int(user_input[CONF_UPDATE_MINUTES]),
-                }
-            )
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_FORECAST_HOURS, default=DEFAULT_FORECAST_HOURS): _num(12, 168, 1, "h"),
-                vol.Required(CONF_UPDATE_MINUTES, default=DEFAULT_UPDATE_MINUTES): _num(1, 60, 1, "min"),
-            }
-        )
-        return self.async_show_form(
-            step_id="display", data_schema=self.add_suggested_values_to_schema(schema, self._conf)
-        )
-
-    async def async_step_maintenance(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Zurücksetzen: Lernzustand oder Feinabstimmung auf Standardwerte."""
-        if user_input is not None:
-            if not user_input.get("confirm"):
-                return self.async_abort(reason="not_confirmed")
-            if user_input["action"] == "reset_learning":
-                coordinator = getattr(self.config_entry, "runtime_data", None)
-                if coordinator is not None:
-                    await coordinator.async_reset_learning()
-                return self.async_abort(reason="learning_reset")
-            keep = {
-                k: v
-                for k, v in self.config_entry.options.items()
-                if k not in _TUNING_KEYS and k not in _PLAUSIBILITY_KEYS
-            }
-            return self.async_create_entry(data=keep)
-        schema = vol.Schema(
-            {
-                vol.Required("action", default="reset_learning"): _select(
-                    ["reset_learning", "reset_tuning"], "maintenance_action"
-                ),
-                vol.Required("confirm", default=False): BooleanSelector(),
-            }
-        )
-        return self.async_show_form(step_id="maintenance", data_schema=schema)
 
     async def async_step_providers(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -387,11 +297,12 @@ class WeatherFusionOptionsFlow(_OptionsBase):
             return self._save(**{k: v for k, v in user_input.items()})
         schema = vol.Schema(
             {
-                vol.Required(CONF_RAIN_CORRECTION, default=_D.rain_correction): BooleanSelector(),
-                vol.Required(CONF_TAU_TEMPERATURE, default=_D.tau_temperature_h): _num(1, 96, 1, "h"),
-                vol.Required(CONF_TAU_HUMIDITY, default=_D.tau_humidity_h): _num(1, 96, 1, "h"),
-                vol.Required(CONF_TAU_WIND, default=_D.tau_wind_h): _num(1, 96, 1, "h"),
-                vol.Required(CONF_TAU_PRESSURE, default=_D.tau_pressure_h): _num(1, 240, 1, "h"),
+                vol.Required(CONF_ELEVATION, default=float(self.hass.config.elevation or 0)): _num(-400, 5000, 1, "m"),
+                vol.Required(CONF_RAIN_CORRECTION, default=True): BooleanSelector(),
+                vol.Required(CONF_TAU_TEMPERATURE, default=12.0): _num(1, 96, 1, "h"),
+                vol.Required(CONF_TAU_HUMIDITY, default=6.0): _num(1, 96, 1, "h"),
+                vol.Required(CONF_TAU_WIND, default=3.0): _num(1, 96, 1, "h"),
+                vol.Required(CONF_TAU_PRESSURE, default=48.0): _num(1, 240, 1, "h"),
             }
         )
         return self.async_show_form(
@@ -403,11 +314,11 @@ class WeatherFusionOptionsFlow(_OptionsBase):
             return self._save(**{k: v for k, v in user_input.items()})
         schema = vol.Schema(
             {
-                vol.Required(CONF_DEV_TEMPERATURE, default=_D.dev_temperature): _num(1, 30, 0.5, "K"),
-                vol.Required(CONF_DEV_HUMIDITY, default=_D.dev_humidity): _num(5, 100, 1, "%"),
-                vol.Required(CONF_DEV_PRESSURE, default=_D.dev_pressure): _num(2, 50, 1, "hPa"),
-                vol.Required(CONF_MAX_AGE_TEMP, default=_D.max_age_min["temperature"]): _num(5, 1440, 5, "min"),
-                vol.Required(CONF_MAX_AGE_WIND, default=_D.max_age_min["wind_speed"]): _num(1, 240, 1, "min"),
+                vol.Required(CONF_DEV_TEMPERATURE, default=8.0): _num(1, 30, 0.5, "K"),
+                vol.Required(CONF_DEV_HUMIDITY, default=45.0): _num(5, 100, 1, "%"),
+                vol.Required(CONF_DEV_PRESSURE, default=12.0): _num(2, 50, 1, "hPa"),
+                vol.Required(CONF_MAX_AGE_TEMP, default=180.0): _num(5, 1440, 5, "min"),
+                vol.Required(CONF_MAX_AGE_WIND, default=30.0): _num(1, 240, 1, "min"),
             }
         )
         return self.async_show_form(

@@ -19,14 +19,31 @@ STATION_VARS = (
     "rain_rate",
     "rain_total",
     "rain_24h",
+    "rain_detected",
     "radiation",
     "illuminance",
+    "uv_index",
+)
+
+# Textsensor mit Niederschlagsart / Regenstatus (ohne Einheit)
+_PRECIP_TYPE = re.compile(
+    r"precip(itation)?_?type|niederschlags_?art|rain_?state|regen_?status|is_?raining|rain_?detect",
+    re.I,
+)
+# Regen-Mengen, die kein fortlaufender Zähler sind (Stunden-/Tages-/Intervallsummen)
+_NOT_A_COUNTER = re.compile(
+    r"today|heute|daily|hourly|weekly|monthly|yearly|event|"
+    r"sum_?rain_?(1|24)\b|last_?hour|letzte_?stunde|per_?hour_?total|_1h\b|_1_h\b|minute|interval|"
+    r"intensity|intensit",
+    re.I,
 )
 
 _BAD_WORDS = re.compile(
     r"dew|taupunkt|feels|apparent|gef(ü|u)hlt|indoor|innen|battery|batterie|"
     r"\bmin\b|\bmax\b|_min|_max|average|_avg|trend|forecast|vorhersage|heat_index|"
-    r"windchill|wind_chill|lqi|linkquality|rssi|voltage|spannung|capacitor|kapazit",
+    r"windchill|wind_chill|lqi|linkquality|rssi|voltage|spannung|capacitor|kapazit|"
+    r"wet_?bulb|wbgt|feuchtkugel|vapou?r|dampf|lull|soil|boden|pool|leaf|blatt|"
+    r"lightning|blitz|distance|entfernung",
     re.I,
 )
 
@@ -39,6 +56,7 @@ class EntityInfo:
     name: str = ""
     translation_key: str | None = None
     device_id: str | None = None
+    state_class: str | None = None  # measurement | total | total_increasing | None (unbekannt)
 
 
 def _text(e: EntityInfo) -> str:
@@ -52,6 +70,14 @@ def classify(e: EntityInfo) -> str | None:
     u = (e.unit or "").replace(" ", "")
     if _BAD_WORDS.search(t):
         return None
+    if e.entity_id.startswith("binary_sensor."):
+        # Nur „Regen erkannt“-Schalter; Feuchte-/Leckage-Melder ohne Regen-Bezug bleiben außen vor
+        return "rain_detected" if re.search(r"rain|regen|precip|niederschlag", t) else None
+    if not u and (dc == "enum" or not dc) and _PRECIP_TYPE.search(t):
+        # Textsensor „Niederschlagsart“ (z. B. none/rain/hail) -> „Regen erkannt“
+        return "rain_detected"
+    if re.search(r"(^|[_\s.])uv(i|_?index|_?idx)?($|[_\s])", t) or u.lower() in ("uv index", "uvi", "uv-index"):
+        return "uv_index"
     if dc == "temperature" or u in ("°C", "°F"):
         return "temperature"
     if dc == "humidity" or (u == "%" and re.search(r"humid|feucht", t)):
@@ -60,7 +86,7 @@ def classify(e: EntityInfo) -> str | None:
         return "pressure"
     if dc == "irradiance" or u in ("W/m²", "W/m2"):
         return "radiation"
-    if dc == "illuminance" or u.lower() in ("lx", "lux"):
+    if dc == "illuminance" or u.lower() in ("lx", "lux", "klx"):
         return "illuminance"
     if dc == "precipitation_intensity" or u.lower() in ("mm/h", "in/h"):
         return "rain_rate"
@@ -71,9 +97,12 @@ def classify(e: EntityInfo) -> str | None:
     if dc == "wind_direction" or (u == "°" and re.search(r"wind|bearing|richtung|direction", t)):
         return "wind_bearing"
     if dc == "precipitation" or (u.lower() in ("mm", "in") and re.search(r"rain|regen|precip|niederschlag", t)):
-        if re.search(r"24h|24_h|day_24|last_24", t):
+        if re.search(r"24h|24_h|day_24|last_24", t) and not re.search(r"sum_?rain_?24\b", t):
             return "rain_24h"
-        if re.search(r"today|heute|daily|hourly|weekly|monthly|yearly|event", t):
+        if _NOT_A_COUNTER.search(t):
+            return None
+        if (e.state_class or "").lower() == "measurement":
+            # Momentan-/Intervallmenge, kein kumulierter Zähler
             return None
         return "rain_total"
     return None
@@ -95,7 +124,7 @@ def guess_mapping(infos: list[EntityInfo]) -> dict[str, str]:
     """Beste Zuordnung Variable -> entity_id."""
     best: dict[str, tuple[int, str]] = {}
     for e in infos:
-        if not e.entity_id.startswith("sensor."):
+        if not e.entity_id.startswith(("sensor.", "binary_sensor.")):
             continue
         var = classify(e)
         if not var:

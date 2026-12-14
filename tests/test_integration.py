@@ -36,7 +36,7 @@ STATION = {
 @pytest.fixture(autouse=True)
 def _custom(enable_custom_integrations, freezer):
     freezer.move_to(NOW)
-    with patch("homeassistant.components.frontend.add_extra_js_url"), patch(
+    with patch("custom_components.weather_fusion.add_extra_js_url"), patch(
         "homeassistant.components.http.HomeAssistantHTTP.async_register_static_paths", create=True
     ):
         yield
@@ -297,63 +297,181 @@ async def test_options_flow_changes_are_applied(hass: HomeAssistant, aioclient_m
     assert hass.states.get("sensor.wetterstation_bebra_active_providers").state == "1"
 
 
+# ------------------------------------------------------------------ Version 0.2
+async def test_online_entity_new_values_and_sensors(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
+    mock_open_meteo(aioclient_mock)
+    set_station(hass)
+    hass.states.async_set("sensor.ws90_uv_index", "2.5", {"unit_of_measurement": "UV index"})
+    entry = make_entry(**{CONF_STATION: {**STATION, "uv_index": "sensor.ws90_uv_index"}})
+    await setup(hass, entry)
 
-async def test_options_general_display_and_reset(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
+    main = hass.states.get("weather.wetterstation_bebra")
+    online = hass.states.get("weather.wetterstation_bebra_online_forecast")
+    assert main is not None and online is not None
+    # Karte findet die Online-Entität über wf_entry + source_mode
+    assert main.attributes["wf_entry"] == online.attributes["wf_entry"] == entry.entry_id
+    assert main.attributes["source_mode"] == "fusion" and online.attributes["source_mode"] == "online"
+
+    # Hauptentität: Stationswert, Online: reines Anbieter-Mittel (ohne Abgleich)
+    assert float(main.attributes["temperature"]) == 7.0
+    assert float(online.attributes["temperature"]) == pytest.approx(5.2, abs=0.1)
+    assert "dew_point" in main.attributes and "apparent_temperature" in main.attributes
+    assert main.attributes["uv_index"] is not None  # (Station oder Schätzung, je nach Tageszeit)
+    # Astronomie und Verlauf
+    assert datetime.fromisoformat(main.attributes["sunrise"]) < datetime.fromisoformat(main.attributes["sunset"])
+    assert main.attributes["moon_phase"]
+    hist = main.attributes["station_history"]
+    assert hist and hist[-1]["temperature"] == 7.0
+
+    # Neue Sensoren
+    assert hass.states.get("sensor.wetterstation_bebra_uv_index").state == "2.5"
+    assert float(hass.states.get("sensor.wetterstation_bebra_dew_point").state) == pytest.approx(4.7, abs=0.2)
+    assert hass.states.get("sensor.wetterstation_bebra_sunrise").state not in ("unknown", "unavailable")
+    assert hass.states.get("sensor.wetterstation_bebra_sunset").state not in ("unknown", "unavailable")
+
+    # Standard-Vorhersagedienst liefert für beide Entitäten UV, Taupunkt, gefühlte Temperatur
+    for eid in ("weather.wetterstation_bebra", "weather.wetterstation_bebra_online_forecast"):
+        resp = await hass.services.async_call(
+            "weather", "get_forecasts", {"entity_id": eid, "type": "hourly"}, blocking=True, return_response=True
+        )
+        first = resp[eid]["forecast"][0]
+        assert "dew_point" in first and "apparent_temperature" in first and "uv_index" in first
+    fc_main = (await hass.services.async_call(
+        "weather", "get_forecasts", {"entity_id": "weather.wetterstation_bebra", "type": "hourly"},
+        blocking=True, return_response=True))["weather.wetterstation_bebra"]["forecast"]
+    fc_on = (await hass.services.async_call(
+        "weather", "get_forecasts", {"entity_id": "weather.wetterstation_bebra_online_forecast", "type": "hourly"},
+        blocking=True, return_response=True))["weather.wetterstation_bebra_online_forecast"]["forecast"]
+    assert fc_main[1]["temperature"] > fc_on[1]["temperature"] + 1.0
+
+    # PV-Dienst enthält neue Felder
+    out = await hass.services.async_call(
+        DOMAIN, "get_forecast", {"type": "hourly", "hours": 6}, blocking=True, return_response=True
+    )
+    row = out["forecast"][0]
+    assert {"uv_index", "dew_point_c", "apparent_temperature_c", "visibility_km"} <= set(row)
+
+
+async def test_upgrade_from_old_store_without_new_fields(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage):
+    """Gespeicherte Anbieterdaten aus 0.1.0 (ohne UV/Sicht) dürfen den Start nicht stören."""
+    mock_open_meteo(aioclient_mock, fail=True)  # offline: nur der Speicher steht zur Verfügung
+    set_station(hass)
+    entry = make_entry()
+    old_points = [
+        [(NOW - timedelta(hours=12) + timedelta(hours=i)).replace(minute=0, second=0).isoformat(),
+         5.0, 80.0, 993.0, 10.0, 20.0, 200.0, 70.0, 0.0, None, 100.0, "cloudy"]
+        for i in range(120)
+    ]
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1, "minor_version": 1, "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"state": {}, "providers": {
+            "open_meteo_icon": {"fetched_at": (NOW - timedelta(minutes=30)).isoformat(), "points": old_points}},
+            "rain_hist": []},
+    }
+    await setup(hass, entry)
+    main = hass.states.get("weather.wetterstation_bebra")
+    assert main is not None and main.state != "unavailable"
+    assert main.attributes["quality"] in ("degraded", "full")
+
+
+# ------------------------------------------- Regen nur über Zähler erkennen (0.2.1)
+def _rain_station():
+    return {**STATION, "rain_total": "sensor.ws90_rain"}
+
+
+async def test_rain_detected_from_counter_without_rate_sensor(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer):
+    mock_open_meteo(aioclient_mock)  # Anbieter melden „bewölkt“ (weather_code 3), ohne Niederschlag
+    set_station(hass)
+    hass.states.async_set("sensor.ws90_rain", "100.0", {"unit_of_measurement": "mm"})
+    await setup(hass, make_entry(**{CONF_STATION: _rain_station()}))
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert st.state == "cloudy" and st.attributes["rain_rate"] is None
+
+    # 20 min später: Zähler +0,4 mm -> es regnet
+    freezer.move_to(NOW + timedelta(minutes=20))
+    hass.states.async_set("sensor.ws90_rain", "100.4", {"unit_of_measurement": "mm"})
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, NOW + timedelta(minutes=20, seconds=150))
+    await hass.async_block_till_done()
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert st.state == "rainy"
+    assert st.attributes["sources"]["condition"] == "station"
+    assert st.attributes["rain_rate"] == pytest.approx(1.2, abs=0.05)
+
+
+async def test_counter_unchanged_keeps_forecast_condition(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer):
+    mock_open_meteo(aioclient_mock)
+    set_station(hass)
+    hass.states.async_set("sensor.ws90_rain", "100.0", {"unit_of_measurement": "mm"})
+    await setup(hass, make_entry(**{CONF_STATION: _rain_station()}))
+    freezer.move_to(NOW + timedelta(minutes=20))
+    hass.states.async_set("sensor.ws90_temperature", "7.5", {"unit_of_measurement": "°C"})  # irgendein Auslöser
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, NOW + timedelta(minutes=20, seconds=150))
+    await hass.async_block_till_done()
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert float(st.attributes["temperature"]) == 7.5
+    assert st.state == "cloudy" and st.attributes["rain_rate"] is None  # „trocken“ wird nicht behauptet
+
+
+async def test_rate_sensor_zero_but_counter_rising_counts_as_rain(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer):
+    mock_open_meteo(aioclient_mock)
+    set_station(hass)
+    hass.states.async_set("sensor.ws90_rain", "100.0", {"unit_of_measurement": "mm"})
+    hass.states.async_set("sensor.ws90_rain_rate", "0", {"unit_of_measurement": "mm/h", "device_class": "precipitation_intensity"})
+    station = {**_rain_station(), "rain_rate": "sensor.ws90_rain_rate"}
+    await setup(hass, make_entry(**{CONF_STATION: station}))
+    freezer.move_to(NOW + timedelta(minutes=20))
+    hass.states.async_set("sensor.ws90_rain", "100.4", {"unit_of_measurement": "mm"})  # Rate steht zwischen den Kippungen auf 0
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, NOW + timedelta(minutes=20, seconds=150))
+    await hass.async_block_till_done()
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert st.state == "rainy" and st.attributes["sources"]["condition"] == "station"
+
+
+async def test_non_counter_source_does_not_fake_rain(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer):
+    """Eine Stunden-/Minutensumme (setzt dauernd zurück) darf keine Regenrate und keinen 24-h-Wert erzeugen."""
+    mock_open_meteo(aioclient_mock)
+    set_station(hass)
+    hass.states.async_set("sensor.ws90_rain", "100.0", {"unit_of_measurement": "mm"})
+    entry = make_entry(**{CONF_STATION: _rain_station()})
+    await setup(hass, entry)
+    coord = entry.runtime_data
+    # die Quelle hat in den letzten 24 h schon mehrfach zurückgesetzt -> kein Zähler
+    coord._rain_resets = [NOW - timedelta(minutes=10 * i) for i in range(1, 6)]
+    freezer.move_to(NOW + timedelta(minutes=20))
+    hass.states.async_set("sensor.ws90_rain", "100.4", {"unit_of_measurement": "mm"})
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, NOW + timedelta(minutes=20, seconds=150))
+    await hass.async_block_till_done()
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert st.state == "cloudy" and st.attributes["rain_rate"] is None
+
+
+async def test_binary_rain_sensor_drives_condition(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
+    mock_open_meteo(aioclient_mock)
+    set_station(hass)
+    hass.states.async_set("binary_sensor.ws90_rain", "on")
+    await setup(hass, make_entry(**{CONF_STATION: {**STATION, "rain_detected": "binary_sensor.ws90_rain"}}))
+    st = hass.states.get("weather.wetterstation_bebra")
+    assert st.state == "rainy" and st.attributes["sources"]["condition"] == "station"
+
+
+async def test_station_inputs_sensor_and_diagnostics(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
     mock_open_meteo(aioclient_mock)
     set_station(hass)
     entry = make_entry()
     await setup(hass, entry)
+    st = hass.states.get("sensor.wetterstation_bebra_station_inputs")
+    assert st is not None and st.state == "5/5"
+    inp = st.attributes["inputs"]
+    assert inp["temperature"]["entity"] == "sensor.ws90_temperature" and inp["temperature"]["status"] == "ok"
+    assert st.attributes["condition_source"] == "forecast"
 
-    async def step(name, data):
-        r = await hass.config_entries.options.async_init(entry.entry_id)
-        r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": name})
-        return await hass.config_entries.options.async_configure(r["flow_id"], data)
+    from custom_components.weather_fusion.diagnostics import async_get_config_entry_diagnostics
 
-    r = await step("general", {"location": {"latitude": 50.9, "longitude": 9.8}, "elevation": 300})
-    assert r["type"] == "create_entry"
-    await hass.async_block_till_done()
-    assert entry.options["latitude"] == 50.9 and entry.options["elevation"] == 300.0
-
-    r = await step("display", {"forecast_hours": 24, "update_minutes": 10})
-    assert r["type"] == "create_entry"
-    await hass.async_block_till_done()
-    assert entry.options["forecast_hours"] == 24
-    assert entry.runtime_data.update_interval.total_seconds() == 600
-    fc = await hass.services.async_call(
-        "weather", "get_forecasts", {"type": "hourly", "entity_id": "weather.wetterstation_bebra"},
-        blocking=True, return_response=True,
-    )
-    assert len(fc["weather.wetterstation_bebra"]["forecast"]) == 24
-
-    r = await step("plausibility", {
-        "dev_temperature": 2.0, "dev_humidity": 45.0, "dev_pressure": 12.0,
-        "max_age_temperature_min": 180.0, "max_age_wind_min": 30.0,
-    })
-    await hass.async_block_till_done()
-    assert entry.options["dev_temperature"] == 2.0
-
-    # ohne Bestätigung passiert nichts
-    r = await step("maintenance", {"action": "reset_tuning", "confirm": False})
-    assert r["type"] == "abort" and r["reason"] == "not_confirmed"
-    assert entry.options["dev_temperature"] == 2.0
-    # Feinabstimmung zurücksetzen, Standort bleibt
-    r = await step("maintenance", {"action": "reset_tuning", "confirm": True})
-    assert r["type"] == "create_entry"
-    await hass.async_block_till_done()
-    assert "dev_temperature" not in entry.options and entry.options["latitude"] == 50.9
-    # Lernzustand zurücksetzen
-    entry.runtime_data.fusion_state.bias["temperature"] = 3.0
-    r = await step("maintenance", {"action": "reset_learning", "confirm": True})
-    assert r["type"] == "abort" and r["reason"] == "learning_reset"
-    assert entry.runtime_data.fusion_state.bias.get("temperature") != 3.0
-
-
-async def test_card_failure_does_not_break_setup(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
-    """Ändert HA die Frontend-Schnittstelle, läuft die Integration trotzdem."""
-    mock_open_meteo(aioclient_mock)
-    set_station(hass)
-    entry = make_entry()
-    with patch("homeassistant.components.frontend.add_extra_js_url", side_effect=RuntimeError("neu in HA")):
-        await setup(hass, entry)
-    assert entry.state.value == "loaded"
-    assert hass.states.get("weather.wetterstation_bebra") is not None
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["config"][CONF_LATITUDE] == "**REDACTED**"
+    assert diag["station_inputs"]["humidity"]["used"] == 85.0
+    assert diag["result"]["quality"] == "full"

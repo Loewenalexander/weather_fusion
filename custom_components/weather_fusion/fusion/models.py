@@ -37,6 +37,8 @@ class HourPoint:
     precip_prob: float | None = None
     radiation: float | None = None  # W/m² Mittel der Stunde ab `time`
     condition: str | None = None  # HA-Zustandsname
+    uv_index: float | None = None  # UV-Index (Mittel der Stunde ab `time`)
+    visibility: float | None = None  # Sichtweite in km
 
 
 @dataclass
@@ -79,6 +81,11 @@ class FusedHour:
     n_sources: int = 0
     spread_temperature: float | None = None  # Streuung der Anbieter (K)
     corrected: bool = False
+    uv_index: float | None = None
+    uv_estimated: bool = False  # UV aus Sonnenstand/Bewölkung geschätzt (kein Anbieterwert)
+    visibility: float | None = None  # km
+    dew_point: float | None = None  # abgeleitet aus Temperatur und Feuchte
+    apparent_temperature: float | None = None
 
 
 @dataclass
@@ -152,7 +159,9 @@ class FusionParams:
             "wind_bearing": 30.0,
             "rain_rate": 180.0,
             "rain_total": 360.0,
+            "rain_detected": 240.0,  # ein hängender „an“-Schalter soll nicht ewig Regen anzeigen
             "radiation": 60.0,
+            "uv_index": 60.0,
         }
     )
     dev_temperature: float = 8.0  # K Abweichung zum Anbieter-Mittel
@@ -179,3 +188,10 @@ class FusionResult:
     quality: str  # full | providers_only | station_only | degraded | unavailable
     rain_ratio: float
     pressure_mode: str | None
+    # Reine Online-Prognose (Anbieter-Mittel OHNE Abgleich mit der Station)
+    online_hourly: list[FusedHour] = field(default_factory=list)
+    online_current: dict[str, Any] = field(default_factory=dict)
+    online_daily: list[dict[str, Any]] = field(default_factory=list)
+    # Plausible Stationswerte dieses Laufs (für den Verlauf) und Astronomie
+    station_now: dict[str, float] = field(default_factory=dict)
+    astro: dict[str, Any] = field(default_factory=dict)

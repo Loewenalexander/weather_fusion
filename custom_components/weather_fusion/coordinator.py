@@ -39,11 +39,9 @@ from .const import (
     CONF_TAU_PRESSURE,
     CONF_TAU_TEMPERATURE,
     CONF_TAU_WIND,
-    CONF_UPDATE_MINUTES,
     CONF_WEATHER_ENTITIES,
     CONF_WEIGHTING,
     DEFAULT_INTERVAL,
-    DEFAULT_UPDATE_MINUTES,
     DOMAIN,
     MIN_INTERVAL,
     PROVIDER_BRIGHT_SKY,
@@ -54,6 +52,7 @@ from .const import (
     UPDATE_SECONDS,
 )
 from .fusion import rain as rainmod
+from .fusion.history import StationHistory
 from .fusion.engine import run_fusion
 from .fusion.models import (
     FusionParams,
@@ -83,15 +82,9 @@ def _unit_convert(var: str, value: float, unit: str | None) -> float:
         return precip_to_mm(value, unit)
     if var == "radiation" and (unit or "").lower().startswith("kw"):
         return value * 1000.0
+    if var == "illuminance" and (unit or "").lower() in ("klx", "klux"):
+        return value * 1000.0
     return value
-
-
-def _update_seconds(entry: ConfigEntry) -> int:
-    try:
-        minutes = int({**entry.data, **entry.options}.get(CONF_UPDATE_MINUTES, DEFAULT_UPDATE_MINUTES))
-    except (TypeError, ValueError):
-        return UPDATE_SECONDS
-    return max(60, min(3600, minutes * 60))
 
 
 class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
@@ -105,7 +98,7 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN} {entry.title}",
-            update_interval=timedelta(seconds=_update_seconds(entry)),
+            update_interval=timedelta(seconds=UPDATE_SECONDS),
             request_refresh_debouncer=Debouncer(
                 hass, _LOGGER, cooldown=REFRESH_COOLDOWN, immediate=False
             ),
@@ -122,6 +115,8 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
         self._last_modified: dict[str, str] = {}
         self._prev_ok: dict[str, tuple[float, datetime]] = {}
         self._rain_hist: list[tuple[datetime, float]] = []
+        self._rain_resets: list[datetime] = []
+        self.history = StationHistory()
         self._last_trigger = dt_util.utcnow() - timedelta(hours=1)
 
     # ------------------------------------------------------------ Konfiguration
@@ -177,6 +172,7 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
         for name, d in (data.get("providers") or {}).items():
             if name in self.provider_keys and (p := provider_from_dict(name, d)):
                 self.providers[name] = p
+        self.history = StationHistory.from_dict(data.get("station_hist"))
         for t, v in data.get("rain_hist") or []:
             try:
                 self._rain_hist.append((dt_util.parse_datetime(t) or dt_util.utcnow(), float(v)))
@@ -193,6 +189,7 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
             "state": self.fusion_state.to_dict(),
             "providers": {n: provider_to_dict(p) for n, p in self.providers.items()},
             "rain_hist": [[t.isoformat(), v] for t, v in self._rain_hist],
+            "station_hist": self.history.to_dict(),
         }
 
     @callback
@@ -291,19 +288,41 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
             st = self.hass.states.get(eid)
             if st is None or st.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, "", "None"):
                 continue
-            try:
-                raw = float(st.state)
-            except ValueError:
-                continue
+            if var == "rain_detected":
+                # binary_sensor: on = Regen erkannt, off = trocken
+                word = str(st.state).strip().lower()
+                if word in ("on", "true", "yes", "wet", "raining", "rain", "1", "hail", "rain_hail", "snow", "sleet"):
+                    raw = 1.0
+                elif word in ("off", "false", "no", "dry", "0", "none"):
+                    raw = 0.0
+                else:
+                    continue
+            else:
+                try:
+                    raw = float(st.state)
+                except ValueError:
+                    continue
             values[var] = _unit_convert(var, raw, st.attributes.get("unit_of_measurement"))
             ts = getattr(st, "last_reported", None) or st.last_updated
             ages[var] = max(0.0, (now - ts).total_seconds())
         if "rain_total" in values:
+            if rainmod.is_reset(self._rain_hist, values["rain_total"]):
+                self._rain_resets = [*[t for t in self._rain_resets if now - t <= timedelta(hours=24)], now]
             self._rain_hist = rainmod.add_sample(self._rain_hist, now, values["rain_total"])
+        if "rain_total" in values and rainmod.counter_like(self._rain_resets, now):
             r24 = rainmod.rolling_24h(self._rain_hist, now, values["rain_total"])
             if r24 is not None and "rain_24h" not in values:
                 values["rain_24h"] = r24
                 ages["rain_24h"] = 0.0
+            # Nur Regenzähler, keine Regenrate: „es regnet gerade“ aus dem Zähler ableiten.
+            # Nur ein erkannter Regen wird übernommen; „trocken“ bleibt unbekannt, weil ein
+            # träger Zähler sonst eine Regenvorhersage fälschlich abwerten könnte.
+            # (auch wenn die Station zwischen zwei Kippungen eine Rate von 0 meldet)
+            if values.get("rain_rate") is None or values["rain_rate"] < 0.1:
+                rr = rainmod.recent_rate(self._rain_hist, now, values["rain_total"])
+                if rr is not None and rr >= 0.1:
+                    values["rain_rate"] = rr
+                    ages["rain_rate"] = 0.0
         return StationReading(values, ages), set(mapping)
 
     # -------------------------------------------------------------------- Update
@@ -322,14 +341,18 @@ class WeatherFusionCoordinator(DataUpdateCoordinator[FusionResult]):
         except Exception as err:  # noqa: BLE001 - Rechenfehler sichtbar machen statt still zu scheitern
             _LOGGER.exception("Fusionsberechnung fehlgeschlagen")
             raise UpdateFailed(f"Fusionsberechnung fehlgeschlagen: {err}") from err
+        self.history.add(
+            now,
+            result.station_now,
+            rain_total=(
+                reading.values.get("rain_total")
+                if reading and rainmod.counter_like(self._rain_resets, now)
+                else None
+            ),
+            rain_rate=result.station_now.get("rain_rate"),
+        )
         self._store.async_delay_save(self._data_to_save, 120)
         return result
-
-    async def async_reset_learning(self) -> None:
-        """Gelernte Abweichungen und Anbieter-Fehlerstatistik verwerfen und neu rechnen."""
-        self.fusion_state = FusionState()
-        await self._store.async_save(self._data_to_save())
-        await self.async_refresh()
 
     async def async_flush(self) -> None:
         """Lernzustand sofort speichern (beim Entladen)."""

@@ -20,9 +20,12 @@ LIMITS: dict[str, tuple[float, float]] = {
     "precipitation": (0.0, 200.0),
     "precip_prob": (0.0, 100.0),
     "radiation": (0.0, 1500.0),
+    "uv_index": (0.0, 25.0),
+    "visibility": (0.0, 200.0),
     "rain_rate": (0.0, 300.0),
     "rain_total": (0.0, 1.0e7),
     "rain_24h": (0.0, 1000.0),
+    "rain_detected": (0.0, 1.0),
 }
 RAW_PRESSURE_LIMITS = (500.0, 1090.0)  # Stationsdruck absolut (bis ~5000 m)
 
@@ -57,6 +60,7 @@ def clean_point(p: HourPoint) -> HourPoint:
     for var in (
         "temperature", "humidity", "pressure", "wind_speed", "wind_gust",
         "wind_bearing", "cloud_cover", "precipitation", "precip_prob", "radiation",
+        "uv_index", "visibility",
     ):
         v = getattr(p, var)
         if v is not None and not in_range(var, v):
