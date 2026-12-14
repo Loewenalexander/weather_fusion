@@ -3,7 +3,7 @@
  * Eigenständige Karte ohne externe Abhängigkeiten: 4 Layouts, Regler Station/Beides/Online,
  * wählbare Wolken-/Sonnen-/Symbol-Designs, grafischer Editor. Alle Grafiken sind eigens gezeichnet (SVG).
  */
-const WF_VERSION = "0.3.0";
+const WF_VERSION = "0.3.1";
 
 /* ------------------------------------------------------------------ Texte */
 const WF_TXT = {
@@ -1604,7 +1604,7 @@ if (!window.customCards.some((c) => c.type === "weather-fusion-card")) {
     name: "Weather Fusion Card",
     description: "Station + Online-Prognose: 4 Layouts, Regler Station/Beides/Online, alle Werte wählbar, Wolken-/Sonnen-Designs",
     preview: true,
-    documentationURL: "https://github.com/REPLACE_ME/weather_fusion",
+    documentationURL: "https://github.com/Loewenalexander/weather_fusion",
   });
 }
 console.info(`%c WEATHER-FUSION-CARD %c ${WF_VERSION} `, "background:#f59e0b;color:#fff;font-weight:bold", "background:#334155;color:#fff");

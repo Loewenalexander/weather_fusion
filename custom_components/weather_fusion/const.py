@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 DOMAIN = "weather_fusion"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 CARD_URL = f"/{DOMAIN}/weather-fusion-card.js"
 

@@ -2,7 +2,7 @@
 
 Wetter-Integration für Home Assistant (HACS), die **die eigene Wetterstation mit mehreren Vorhersage-Anbietern verrechnet**, damit die Vorhersage zu dem passt, was bei dir vor der Tür wirklich gemessen wird. Dazu eine eigene Lovelace-Karte im Stil der [weather-chart-card-ha](https://github.com/w4mhi/weather-chart-card-ha) (nur die Idee, kein Code und keine Grafiken übernommen).
 
-> **Status: 0.3.0, ungetestet in einer echten Home-Assistant-Installation.**
+> **Status: 0.3.1, ungetestet in einer echten Home-Assistant-Installation.**
 > Getestet wurde nur mit der Test-Umgebung von HA 2026.2.3 (97 automatische Tests, darunter eine Karten-Matrix mit rund 1160 Darstellungs-Konfigurationen in einem Headless-Browser). Die Anbieter-APIs wurden nicht live abgefragt. Siehe „Bekannte Grenzen“.
 
 ## Was sie macht
@@ -25,9 +25,10 @@ Wetter-Integration für Home Assistant (HACS), die **die eigene Wetterstation mi
 
 ### Über HACS („Marktplatz“)
 
-1. Repository auf GitHub hochladen (oder in dein bestehendes) und die drei `REPLACE_ME`-URLs ersetzen (zwei in `manifest.json`, eine am Ende von `www/weather-fusion-card.js`).
-2. HACS → ⋮ → *Benutzerdefinierte Repositories* → URL einfügen → Typ **Integration**.
-3. *Weather Fusion* herunterladen, Home Assistant neu starten.
+1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/Loewenalexander/weather_fusion` einfügen → Typ **Integration**.
+2. *Weather Fusion* herunterladen, Home Assistant neu starten.
+
+**Wichtig bei Updates:** HACS lädt die neueste **Release** (Tag) von GitHub, nicht den Stand von `main`. Nach dem Hochladen neuer Dateien muss auf GitHub unter *Releases → Draft a new release* eine **neue** Release mit **neuem Tag** (z. B. `0.3.2`) veröffentlicht werden. Sonst installiert HACS weiter die alte Release, auch wenn `main` neuer ist. Danach in HACS ⋮ → *Informationen neu laden* und *Aktualisieren*.
 
 ### Manuell
 
